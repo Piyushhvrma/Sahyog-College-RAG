@@ -28,6 +28,8 @@ class AtlasFixtureCollection:
 
     def aggregate(self, pipeline):
         compound = pipeline[0]["$search"]["compound"]
+        if "minimumShouldMatch" in compound:
+            return self._relaxed(compound)
         text_query = compound["must"][0]["text"]
         assert text_query["path"] == keyword_search_module.SEARCH_FIELDS
         assert text_query["matchCriteria"] == "all"
@@ -69,6 +71,27 @@ class AtlasFixtureCollection:
                 + (5 if phrase and phrase in text else 0)
             )
             results.append(chunk)
+        return sorted(results, key=lambda row: row["_kscore"], reverse=True)
+
+    def _relaxed(self, compound):
+        # Emulates compound.should + minimumShouldMatch: count matching term clauses.
+        assert compound["filter"] == [{"equals": {"path": "approved", "value": True}}]
+        terms = [clause["text"]["query"] for clause in compound["should"]]
+        assert all(
+            clause["text"]["path"] == keyword_search_module.SEARCH_FIELDS
+            for clause in compound["should"]
+        )
+        results = []
+        for chunk in self.chunks:
+            if chunk.get("approved") is not True:
+                continue
+            words = set(re.findall(r"[\w]+", " ".join(
+                str(chunk.get(field) or "")
+                for field in ("text", "file_name", "document_name", "heading", "subject")
+            ).casefold()))
+            matched = sum(term in words for term in terms)
+            if matched >= compound["minimumShouldMatch"]:
+                results.append(dict(chunk, _kscore=matched))
         return sorted(results, key=lambda row: row["_kscore"], reverse=True)
 
 
@@ -821,3 +844,111 @@ def test_reading_order_groups_by_best_document_then_page():
     ]
 
     assert [r["_id"] for r in hybrid_search_module.order_for_reading(rows)] == [3, 1, 2, 4]
+
+
+def test_questions_about_the_notes_match_strictly_after_filler_removal():
+    query = "What is covered about the Orsat Gas Analyzer in the Applied Chemistry notes?"
+
+    results, engine = keyword_search_module.keyword_search(
+        AtlasFixtureDatabase(_precision_fixtures()), query
+    )
+
+    assert keyword_search_module.keyword_query(query) == "Orsat Gas Analyzer Applied Chemistry"
+    assert engine == "atlas_search"
+    assert [row["_id"] for row in results] == ["orsat-chemistry"]
+
+
+def test_relaxed_pass_finds_long_questions_with_extra_words():
+    query = "Explain the Orsat Gas Analyzer experiment procedure in Applied Chemistry"
+    chunks = _precision_fixtures() + [
+        dict(_precision_fixtures()[4], _id="orsat-unapproved", approved=False),
+    ]
+
+    results, engine = keyword_search_module.keyword_search(AtlasFixtureDatabase(chunks), query)
+
+    # Strict all-terms matching fails on "procedure"; the relaxed pass needs 5 of 7 terms, so
+    # only the approved chunk with both "Orsat Gas Analyzer" and "Applied Chemistry" qualifies
+    # (AC U2 matches 4: orsat, gas, analyzer, experiment).
+    assert engine == "atlas_search_relaxed"
+    assert [row["_id"] for row in results] == ["orsat-chemistry"]
+
+
+def test_relaxed_pass_never_runs_for_short_queries_and_keeps_strict_precision(monkeypatch):
+    calls = []
+    real = keyword_search_module._atlas_search_relaxed
+
+    def spy(*args, **kwargs):
+        calls.append(args[1])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(keyword_search_module, "_atlas_search_relaxed", spy)
+    monkeypatch.setattr(keyword_search_module, "_text_fallback", lambda *_a, **_k: [])
+
+    results, engine = keyword_search_module.keyword_search(
+        AtlasFixtureDatabase(_precision_fixtures()), "Data Structures"
+    )
+    assert engine == "atlas_search"
+    assert [row["_id"] for row in results] == ["data-structures"]
+    assert calls == []
+
+    # Two-term misses fall straight through: "structures" alone must not match chemistry.
+    results, engine = keyword_search_module.keyword_search(
+        AtlasFixtureDatabase(_precision_fixtures()), "Quantum Structures"
+    )
+    assert results == [] and engine == "text_index"
+
+
+def test_relaxed_pass_does_not_match_unrelated_college_facts(monkeypatch):
+    monkeypatch.setattr(keyword_search_module, "_text_fallback", lambda *_a, **_k: [])
+    chunks = _precision_fixtures() + [{
+        "_id": "raipur-notice",
+        "file_name": "Notice.pdf",
+        "text": "NIT Raipur exam notice for 2027.",
+        "approved": True,
+    }]
+
+    results, engine = keyword_search_module.keyword_search(
+        AtlasFixtureDatabase(chunks), "NIT Raipur hostel fee 2027 kitni hai"
+    )
+
+    # 5 terms remain (nit raipur hostel fee 2027); the notice matches only 3 of the 4 needed.
+    assert results == []
+    assert engine == "text_index"
+
+
+def test_relaxed_minimum_match_is_two_thirds():
+    assert [keyword_search_module.relaxed_minimum_match(n) for n in (3, 4, 5, 6, 9)] == [
+        2, 3, 4, 4, 6
+    ]
+
+
+def test_relaxed_pass_failure_falls_back_to_text_index(monkeypatch):
+    monkeypatch.setattr(keyword_search_module, "_atlas_search", lambda *_a, **_k: [])
+
+    def broken(*_a, **_k):
+        raise OperationFailure("relaxed unavailable")
+
+    monkeypatch.setattr(keyword_search_module, "_atlas_search_relaxed", broken)
+    monkeypatch.setattr(
+        keyword_search_module, "_text_fallback", lambda *_a, **_k: [{"_id": "fallback"}]
+    )
+
+    results, engine = keyword_search_module.keyword_search(None, "Orsat Gas Analyzer notes")
+    assert engine == "text_index"
+    assert results == [{"_id": "fallback"}]
+
+
+def test_hinglish_followup_retrieves_the_referenced_chunk_through_history():
+    result = hybrid_search_module.hybrid_search(
+        AtlasFixtureDatabase(_ds_u4_chunks() + _precision_fixtures()),
+        NoQueryEmbedding(),
+        "aur Graph Traversal ke baare mein notes kya kehte hain?",
+        top_k=5,
+        history=["Data Structures ke important topics batao"],
+        settings=Settings(_env_file=None, vector_search_enabled=False),
+    )
+
+    assert result["retrieval"]["keyword_engine"] == "atlas_search"
+    assert [(r["document_name"], r["page_number"]) for r in result["results"]] == [
+        ("DS U4.pdf", 8)
+    ]

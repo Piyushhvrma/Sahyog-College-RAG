@@ -1,5 +1,6 @@
 """Keyword search: Atlas Search ($search) when its index exists, else a standard $text index."""
 import logging
+import math
 import re
 from typing import Any
 
@@ -23,10 +24,14 @@ FILLER_TERMS = frozenset({
     "samjhao", "samjha", "samjhaiye", "chahiye", "chaiye", "dedo", "de", "dijiye", "do",
     "karo", "kar", "kr", "aur", "bhi", "wala", "wale", "wali", "ye", "yeh", "woh", "vo",
     "mujhe", "muje", "hume", "humko", "zara", "thoda", "sab", "saare", "sare",
+    "kitni", "kitna", "kitne", "kab", "kahan", "baare", "bare", "kehte", "kehta", "kehti",
+    "likha", "hota", "hoti", "hote", "diya", "gaya",
+    # Words about the notes themselves, which the note text rarely contains
+    "notes", "note", "covered", "cover", "mentioned",
     # English
     "please", "pls", "plz", "tell", "about", "what", "which", "are", "is", "the", "an",
     "of", "for", "give", "show", "list", "explain", "important", "imp", "topic", "topics",
-    "some", "all", "can", "could", "you", "need", "want", "on", "to", "and", "my", "us",
+    "some", "all", "can", "could", "you", "need", "want", "on", "in", "to", "and", "my", "us",
 })
 
 
@@ -108,6 +113,49 @@ def _atlas_search(db: Database, query: str, limit: int, filters: dict[str, Any],
     return list(db[CHUNKS].aggregate(pipeline))
 
 
+RELAXED_MIN_TERMS = 3
+
+
+def relaxed_minimum_match(term_count: int) -> int:
+    """Terms a chunk must contain in the relaxed pass: two thirds, rounded up (at least 2)."""
+    return max(2, math.ceil(term_count * 2 / 3))
+
+
+def _atlas_search_relaxed(db: Database, query: str, limit: int, filters: dict[str, Any],
+                          index_name: str = TEXT_INDEX_NAME) -> list[dict]:
+    """Second pass for longer questions when the all-terms query finds nothing.
+
+    "Explain the Orsat Gas Analyzer experiment procedure in Applied Chemistry" keeps the word
+    "procedure", which no matching chunk contains, so the strict pass returns zero.
+    Here each term is its own clause and a chunk must match two thirds of them; chunks that
+    match more terms score higher. Short queries (1-2 terms) never relax, which keeps the
+    "Data Structures" vs chemistry "structures" precision of the strict pass."""
+    terms = list(dict.fromkeys(
+        term.casefold() for term in re.findall(r"[\w]+", query, flags=re.UNICODE)
+    ))
+    if len(terms) < RELAXED_MIN_TERMS:
+        return []
+    pipeline: list[dict] = [
+        {"$search": {
+            "index": index_name,
+            "compound": {
+                "should": [
+                    {"text": {"query": term, "path": SEARCH_FIELDS}} for term in terms
+                ],
+                "minimumShouldMatch": relaxed_minimum_match(len(terms)),
+                "filter": [{"equals": {"path": "approved", "value": True}}],
+            },
+        }},
+        {"$limit": limit * 3},
+        {"$addFields": {"_kscore": {"$meta": "searchScore"}}},
+    ]
+    post = {k: v for k, v in filters.items() if k != "approved"}
+    if post:
+        pipeline.append({"$match": post})
+    pipeline += [{"$limit": limit}, {"$project": {"embedding": 0}}]
+    return list(db[CHUNKS].aggregate(pipeline))
+
+
 def _text_fallback(db: Database, query: str, limit: int, filters: dict[str, Any]) -> list[dict]:
     q = {"$text": {"$search": _text_search_phrase(query)}, **filters}
     cur = (db[CHUNKS].find(q, {"embedding": 0, "_kscore": {"$meta": "textScore"}})
@@ -143,6 +191,15 @@ def keyword_search(db: Database, query: str, limit: int = 20,
     else:
         if atlas_results:
             return atlas_results, "atlas_search"
+        try:
+            relaxed_results = _atlas_search_relaxed(
+                db, query, limit, filters, index_name=index_name
+            )
+        except OperationFailure as exc:
+            relaxed_results = []
+            log.warning("Relaxed Atlas Search failed (%s).", type(exc).__name__)
+        if relaxed_results:
+            return relaxed_results, "atlas_search_relaxed"
         log.info(
             "Atlas Search returned zero hits; trying the approved-only MongoDB text index."
         )

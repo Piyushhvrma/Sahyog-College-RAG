@@ -199,3 +199,72 @@ def test_document_listing_exposes_local_source_and_metadata_without_drive_link()
 def test_search_without_mongo_config_is_503():
     r = client().post("/search", headers=H, json={"query": "attendance rule"})
     assert r.status_code == 503
+
+
+def _search_app(monkeypatch, search):
+    app = create_app()
+    db = mongomock.MongoClient()["portal-contract"]
+    db[CHUNKS].insert_one({"_id": "approved", "approved": True})
+    app.dependency_overrides[routes.get_database] = lambda: db
+    app.dependency_overrides[routes.get_embedder] = lambda: object()
+    monkeypatch.setattr(routes, "hybrid_search", search)
+    return TestClient(app)
+
+
+def test_search_accepts_exact_portal_request_and_returns_portal_contract(monkeypatch):
+    observed = {}
+
+    def search(_db, _embedder, query, top_k, filters, history, settings):
+        observed.update(query=query, top_k=top_k, history=history, filters=filters)
+        return {
+            "query": query, "rewritten_query": query, "retrieval": {"keyword_engine": "atlas_search"},
+            "results": [{"chunk_id": "c1", "text": "Graph Traversal", "document_id": "ds",
+                         "document_name": "DS U4.pdf", "page_number": 8, "source_url": None,
+                         "score": 0.5, "metadata": {"subject": "Data Structures"}}],
+        }
+
+    c = _search_app(monkeypatch, search)
+    body = {"query": "what about trees?", "top_k": 10,
+            "history": ["Data Structures ke important topics batao"]}
+    assert c.post("/search", json=body).status_code == 401
+    assert c.post("/search", headers={"X-RAG-Secret": "wrong"}, json=body).status_code == 401
+
+    r = c.post("/search", headers=H, json=body)
+
+    assert r.status_code == 200
+    assert observed["top_k"] == 10
+    assert observed["history"] == ["Data Structures ke important topics batao"]
+    j = r.json()
+    # parseSearchResponse() in the portal requires an integer count equal to len(results).
+    assert set(j) >= {"query", "rewritten_query", "count", "results", "retrieval"}
+    assert j["count"] == len(j["results"]) == 1
+    assert set(j["results"][0]) == {"chunk_id", "text", "document_id", "document_name",
+                                   "page_number", "source_url", "score", "metadata"}
+
+
+def test_search_empty_retrieval_is_a_valid_zero_count(monkeypatch):
+    c = _search_app(monkeypatch, lambda *a, **k: {
+        "query": "q", "rewritten_query": "q", "retrieval": {}, "results": []})
+    r = c.post("/search", headers=H, json={"query": "hostel fee 2027", "top_k": 5})
+    assert r.status_code == 200
+    assert r.json()["count"] == 0 and r.json()["results"] == []
+
+
+def test_search_database_failure_is_503_and_unexpected_failure_is_500(monkeypatch):
+    from pymongo.errors import ServerSelectionTimeoutError
+
+    def mongo_down(*_a, **_k):
+        raise ServerSelectionTimeoutError("cluster unreachable")
+
+    r = _search_app(monkeypatch, mongo_down).post(
+        "/search", headers=H, json={"query": "Data Structures"})
+    assert r.status_code == 503
+    assert "cluster unreachable" not in r.text
+
+    def broken(*_a, **_k):
+        raise RuntimeError("internal detail")
+
+    r = _search_app(monkeypatch, broken).post(
+        "/search", headers=H, json={"query": "Data Structures"})
+    assert r.status_code == 500
+    assert "internal detail" not in r.text

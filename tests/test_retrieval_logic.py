@@ -70,3 +70,15 @@ def test_vector_search_cannot_override_approved_only_filter():
         "approved": True,
         "branch": "CSE",
     }
+
+
+def test_rewrite_uses_history_for_hinglish_followups():
+    from app.rag.query_rewriter import rewrite_query
+
+    prev = ["Data Structures ke important topics batao"]
+    long_followup = "aur Graph Traversal ke baare mein notes kya kehte hain?"
+    assert rewrite_query(long_followup, prev).startswith("Data Structures ke important topics batao ")
+    assert rewrite_query("iske examples do please for exams", prev).startswith("Data Structures")
+    # A long standalone question must not be polluted by history.
+    standalone = "Explain the Orsat Gas Analyzer working principle in detail please"
+    assert rewrite_query(standalone, prev) == standalone

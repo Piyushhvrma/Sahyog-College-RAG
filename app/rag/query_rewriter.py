@@ -15,6 +15,10 @@ EXPANSIONS = {
     r"\bpyp\b": "previous year paper",
 }
 _FOLLOWUP = re.compile(r"\b(it|that|this|those|them|same|also|what about|and for|there)\b", re.I)
+# Hinglish follow-ups such as "aur Graph Traversal ke baare mein..." or "iske examples do".
+_HINGLISH_FOLLOWUP = re.compile(
+    r"^(?:aur|phir|toh)\b|\b(?:iske|uske|isme|usme|iska|uska|inke|unke)\b", re.I
+)
 
 
 def rewrite_query(query: str, history: list[str] | None = None) -> str:
@@ -23,7 +27,7 @@ def rewrite_query(query: str, history: list[str] | None = None) -> str:
         q = re.sub(pat, lambda m, r=repl: f"{m.group(0)} {r}" if m.group(0).lower() != r.lower() else m.group(0),
                    q, flags=re.I)
     history = [h for h in (history or []) if h and h.strip()]
-    if history and (len(q.split()) <= 6 or _FOLLOWUP.search(q)):
+    if history and (len(q.split()) <= 6 or _FOLLOWUP.search(q) or _HINGLISH_FOLLOWUP.search(q)):
         prev = " ".join(history[-1].split())[:300]
         if prev.lower() not in q.lower():
             q = f"{prev} {q}"
