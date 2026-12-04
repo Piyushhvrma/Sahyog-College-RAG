@@ -74,3 +74,17 @@ def test_root_level_names_and_text_headings_infer_only_recognized_metadata():
 
 def test_hash_stable():
     assert content_hash("a") == content_hash("a") != content_hash("b")
+
+
+def test_multi_word_doc_type_keywords_match():
+    # Regression: re.escape() escapes spaces, so .replace(" ", r"\s+") produced a literal
+    # backslash and multi-word keywords ("question paper", "end sem", ...) never matched.
+    for name in ("Maths Question Paper 2023.pdf", "OS End Sem 2022.pdf", "DS mid sem.pdf",
+                 "Previous Year Papers.pdf", "rcc end  sem.pdf"):
+        assert extract_metadata("", name)["doc_type"] == "pyq", name
+    assert extract_metadata("3RD YEAR/5TH SEMESTER/MINING ENGINEERING/Question papers/End sem",
+                            "Mine hazards.pdf")["doc_type"] == "pyq"
+    assert extract_metadata("", "Class time table.pdf")["doc_type"] == "timetable"
+    assert extract_metadata("", "Week 3 problem set.pdf")["doc_type"] == "assignment"
+    # Word boundaries still apply to multi-word keywords.
+    assert extract_metadata("", "weekend semester plan.pdf")["doc_type"] is None

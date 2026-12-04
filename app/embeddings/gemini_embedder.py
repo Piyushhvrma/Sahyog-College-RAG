@@ -100,6 +100,8 @@ class GeminiEmbedder:
         self.dimensions = self.settings.embedding_dimensions
         self._client = client
         self._last_call = 0.0
+        # Request accounting so callers can report real Gemini usage (incl. any fallback cost).
+        self.stats = {"requests": 0, "inputs_embedded": 0, "fallback_batches": 0, "fallback_requests": 0}
 
     # -- plumbing ------------------------------------------------
     @property
@@ -141,11 +143,21 @@ class GeminiEmbedder:
     ) -> list[list[float]]:
         from google.genai import errors, types
         cfg = types.EmbedContentConfig(output_dimensionality=self.dimensions)
+        # One Content per input. For multimodal embedding models (gemini-embedding-2) the SDK
+        # merges a list of bare strings into ONE Content with many parts, which the API embeds
+        # as a single item (1 vector for N inputs). Explicit Contents stay separate requests.
+        payload = [types.Content(parts=[types.Part(text=text)]) for text in contents]
         for attempt in range(max_retries):
             self._pace()
             try:
-                resp = self.client.models.embed_content(model=self.model, contents=contents, config=cfg)
-                return [list(e.values) for e in resp.embeddings]
+                self.stats["requests"] += 1
+                resp = self.client.models.embed_content(model=self.model, contents=payload, config=cfg)
+                vectors = []
+                for e in resp.embeddings or []:
+                    if getattr(e, "values", None) is None:
+                        raise EmbeddingError("Gemini returned an embedding without values.")
+                    vectors.append(list(e.values))
+                return vectors
             except errors.APIError as exc:
                 code = getattr(exc, "code", None)
                 retry_after = _retry_after_seconds(exc)
@@ -202,15 +214,18 @@ class GeminiEmbedder:
     def _embed_formatted(self, inputs: list[str]) -> list[list[float]]:
         vectors = self._call(inputs)
         if len(vectors) != len(inputs):
-            # Some models aggregate a multi-item request into one vector; fall back to 1-by-1.
-            log.warning("Batch returned %d vectors for %d inputs; embedding individually.",
-                        len(vectors), len(inputs))
+            # Incomplete/aggregated response: fall back to 1-by-1, and report the extra quota cost.
+            self.stats["fallback_batches"] += 1
+            self.stats["fallback_requests"] += len(inputs)
+            log.warning("Batch returned %d vectors for %d inputs; embedding individually "
+                        "(%d extra Gemini requests).", len(vectors), len(inputs), len(inputs))
             vectors = []
             for item in inputs:
                 single = self._call([item])
                 if len(single) != 1:
                     raise EmbeddingError("Unexpected embedding count for single input")
                 vectors.append(single[0])
+        self.stats["inputs_embedded"] += len(inputs)
         return [self._validate(v) for v in vectors]
 
     # -- public API ----------------------------------------------

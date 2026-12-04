@@ -11,6 +11,31 @@ _MULTI_SPACE = re.compile(r"[ \t\u00a0]+")
 _MULTI_NL = re.compile(r"\n{3,}")
 _PAGE_NUM_LINE = re.compile(r"^\s*(page\s*)?\d{1,4}(\s*(of|/)\s*\d{1,4})?\s*$", re.I)
 
+# --- Student-identifier redaction ------------------------------------------------------------
+# Scanned PYQs are often a student's own copy ("Roll No: 25116083"). Only a value that directly
+# follows a recognised identifier LABEL is replaced; the label is kept. Bare numbers are never
+# touched, so marks, dates, years, question numbers and subject codes (e.g. MA101002MA) survive.
+_NUM = r"(?:no|n[o0]|ny|number|num|nos)\b\.?"                      # "No", OCR "N0"/"Ny", "Number"
+_ID_LABEL = (
+    r"(?<![a-z])(?:"
+    r"r[o0e1il][l1i|o0]{1,2}[ \t]*[.:\-–—_]*[ \t]*" + _NUM +            # Roll No / R0ll / Rell / R11 / R00 No
+    r"|enrol{1,2}ment[ \t]*(?:" + _NUM + r"|id\b)"                   # Enrolment / Enrollment No
+    r"|reg(?:istration|n|d)?\.?[ \t]*(?:" + _NUM + r"|id\b)"           # Registration / Regn / Reg. No
+    r"|(?:candidate|student|scholar|seat|admit[ \t]*card|application|admission)[ \t]*(?:" + _NUM + r"|id\b|code\b)"
+    r")"
+)
+# The value must contain a digit; up to 3 more space-separated groups that also contain a digit
+# (OCR often splits "25 1160§3"). Stops at the first group without a digit ("Course", "Date").
+_ID_VALUE = r"[A-Za-z]{0,4}\d[\w§$&/\-]*(?:[ ]{1,2}[\w§$&/\-]*\d[\w§$&/\-]*){0,3}"
+_STUDENT_ID = re.compile(r"(" + _ID_LABEL + r")([ \t.:;\-–—=_|#]*)(" + _ID_VALUE + r")", re.I)
+REDACTED = "[REDACTED]"
+
+
+def redact_identifiers(text: str) -> str:
+    """Replace student-specific identifier values (roll / enrolment / registration / candidate /
+    student ID numbers) that follow an identifier label. Everything else is left unchanged."""
+    return _STUDENT_ID.sub(lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}", text)
+
 
 def clean_text(text: str) -> str:
     text = unicodedata.normalize("NFKC", text)
@@ -19,7 +44,7 @@ def clean_text(text: str) -> str:
     text = _HYPHEN_BREAK.sub(r"\1\2", text)
     lines = [_MULTI_SPACE.sub(" ", ln).strip() for ln in text.split("\n")]
     lines = [ln for ln in lines if not _PAGE_NUM_LINE.match(ln)]
-    text = "\n".join(lines)
+    text = redact_identifiers("\n".join(lines))
     return _MULTI_NL.sub("\n\n", text).strip()
 
 

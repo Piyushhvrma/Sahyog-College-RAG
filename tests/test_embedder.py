@@ -45,7 +45,8 @@ def test_query_sends_formatted_text_and_dims(monkeypatch):
     v = emb(m).embed_query("attendance")
     assert len(v) == 768 and math.isclose(sum(x * x for x in v), 1.0, rel_tol=1e-6)
     model, contents, cfg = m.calls[0]
-    assert model == "gemini-embedding-2" and contents == ["task: search result | query: attendance"]
+    assert model == "gemini-embedding-2"
+    assert [c.parts[0].text for c in contents] == ["task: search result | query: attendance"]
     assert cfg.output_dimensionality == 768 and cfg.task_type is None
 
 
@@ -212,3 +213,73 @@ def test_missing_key():
 
 def test_normalize_zero_vector():
     assert l2_normalize([0.0, 0.0]) == [0.0, 0.0]
+
+
+# --- request shape against the REAL google-genai SDK, with only its HTTP layer faked (offline) ---
+def _sdk_embedder(monkeypatch, respond):
+    """GeminiEmbedder using a real genai.Client whose HTTP request() is replaced: no network, no quota."""
+    import json
+    from google import genai
+
+    client = genai.Client(api_key="offline-test-key")
+    sent = []
+
+    def fake_request(method, path, request_dict, http_options=None):
+        reqs = request_dict.get("requests", [])
+        sent.append({"path": path, "parts_per_request": [len(r["content"]["parts"]) for r in reqs]})
+        return SimpleNamespace(body=json.dumps(respond(reqs)), headers={})
+
+    monkeypatch.setattr(client.models._api_client, "request", fake_request)
+    monkeypatch.setenv("EMBED_MIN_INTERVAL_S", "0")
+    from app.config.settings import get_settings
+    get_settings.cache_clear()
+    return GeminiEmbedder(client=client), sent
+
+
+def _ok(reqs):
+    return {"embeddings": [{"values": [0.1] * 768} for _ in reqs]}
+
+
+@pytest.mark.parametrize("n", [1, 2, 16])
+def test_batch_sends_one_request_item_per_input(monkeypatch, n):
+    e, sent = _sdk_embedder(monkeypatch, _ok)
+    out = e.embed_documents([f"question {i}" for i in range(n)])
+    assert len(out) == n
+    assert len(sent) == 1 and sent[0]["path"].endswith(":batchEmbedContents")
+    assert sent[0]["parts_per_request"] == [1] * n          # not one request with n parts
+    assert e.stats == {"requests": 1, "inputs_embedded": n, "fallback_batches": 0, "fallback_requests": 0}
+
+
+def test_incomplete_batch_response_falls_back_and_reports_cost(monkeypatch):
+    e, sent = _sdk_embedder(monkeypatch, lambda reqs: {"embeddings": [{"values": [0.1] * 768}]})
+    out = e.embed_documents(["a", "b", "c"])
+    assert len(out) == 3 and len(sent) == 4                  # 1 batch + 3 single retries
+    assert e.stats["fallback_batches"] == 1 and e.stats["fallback_requests"] == 3
+
+
+def test_missing_embeddings_field_is_treated_as_incomplete(monkeypatch):
+    calls = {"n": 0}
+
+    def respond(reqs):
+        calls["n"] += 1
+        return {} if calls["n"] == 1 else _ok(reqs)
+    e, sent = _sdk_embedder(monkeypatch, respond)
+    assert len(e.embed_documents(["a", "b"])) == 2 and e.stats["fallback_batches"] == 1
+
+
+def test_embedding_without_values_raises(monkeypatch):
+    e, _ = _sdk_embedder(monkeypatch, lambda reqs: {"embeddings": [{} for _ in reqs]})
+    with pytest.raises(EmbeddingError, match="without values"):
+        e.embed_documents(["a", "b"])
+
+
+def test_single_fallback_with_no_vector_raises(monkeypatch):
+    e, _ = _sdk_embedder(monkeypatch, lambda reqs: {"embeddings": []})
+    with pytest.raises(EmbeddingError, match="Unexpected embedding count"):
+        e.embed_documents(["a", "b"])
+
+
+def test_wrong_dimension_in_batch_rejected(monkeypatch):
+    e, _ = _sdk_embedder(monkeypatch, lambda reqs: {"embeddings": [{"values": [0.1] * 3} for _ in reqs]})
+    with pytest.raises(EmbeddingError, match="3-dim"):
+        e.embed_documents(["a", "b"])

@@ -140,7 +140,7 @@ def extract_doc_type(folder_path: str, file_name: str, text: str = "") -> Option
     hay = f"{folder_path} {file_name} {text}".lower()
     for dtype, words in DOC_TYPE_KEYWORDS:
         for word in words:
-            pattern = re.escape(word).replace(" ", r"\s+")
+            pattern = r"\s+".join(re.escape(part) for part in word.split())
             if re.search(rf"(?<![a-z0-9]){pattern}(?![a-z0-9])", hay):
                 return dtype
     return None

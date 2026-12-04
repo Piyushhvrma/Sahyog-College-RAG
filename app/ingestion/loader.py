@@ -17,6 +17,10 @@ log = logging.getLogger(__name__)
 
 MIN_CHARS_BEFORE_OCR = 40     # a PDF page with fewer extracted chars is treated as scanned
 CSV_ROWS_PER_BLOCK = 40
+# Embedded-image OCR fallback (used only when normal extraction/OCR yields no usable text):
+MIN_IMAGE_PAGE_COVER = 0.25   # PDF: image must cover >= 25% of the page (skips logos/overlay tiles)
+MIN_IMAGE_PX = 200            # image must be at least 200x200 px
+MAX_DOCX_OCR_IMAGES = 40      # bound OCR work on a single DOCX
 
 
 @dataclass
@@ -53,6 +57,52 @@ def _ocr_page(fitz_page, settings: Settings) -> str:
     return pytesseract.image_to_string(img)
 
 
+def _visible_chars(text: str) -> int:
+    return sum(1 for ch in (text or "") if not ch.isspace())
+
+
+def _ocr_image_bytes(data: bytes) -> str:
+    """OCR one embedded image; images smaller than MIN_IMAGE_PX are ignored."""
+    import pytesseract
+    from PIL import Image
+    with Image.open(io.BytesIO(data)) as img:
+        img.load()
+        if img.width < MIN_IMAGE_PX or img.height < MIN_IMAGE_PX:
+            return ""
+        return pytesseract.image_to_string(img)
+
+
+def _ocr_pdf_embedded_images(doc, page, path: Path, page_number: int) -> str:
+    """Fallback for scanned pages whose rendered-page OCR is empty (e.g. a small tiled overlay
+    image confuses Tesseract). OCRs each large embedded image once, top-to-bottom."""
+    area = page.rect.width * page.rect.height
+    if area <= 0:
+        return ""
+    candidates, seen = [], set()
+    for info in page.get_images(full=True):
+        xref = info[0]
+        if xref in seen:                         # the same image placed several times: OCR once
+            continue
+        seen.add(xref)
+        rects = page.get_image_rects(xref)
+        if not rects:
+            continue
+        rect = max(rects, key=lambda r: r.width * r.height)
+        if rect.width * rect.height / area < MIN_IMAGE_PAGE_COVER:
+            continue
+        candidates.append((rect.y0, rect.x0, xref))
+    texts = []
+    for _, _, xref in sorted(candidates):
+        try:
+            text = _ocr_image_bytes(doc.extract_image(xref)["image"])
+        except Exception as exc:  # unreadable/corrupt image: skip it, never fail the document
+            log.warning("Embedded-image OCR failed on %s p%d (xref %d): %s", path.name, page_number, xref, exc)
+            continue
+        if text.strip():
+            texts.append(text.strip())
+    return "\n\n".join(texts)
+
+
 def load_pdf(path: Path, settings: Settings) -> Iterator[Page]:
     import fitz  # PyMuPDF
     try:
@@ -75,6 +125,10 @@ def load_pdf(path: Path, settings: Settings) -> Iterator[Page]:
                         used_ocr = True
                     except Exception as exc:
                         log.warning("OCR failed on %s p%d: %s", path.name, i, exc)
+                    if _visible_chars(text) < MIN_CHARS_BEFORE_OCR:
+                        fallback = _ocr_pdf_embedded_images(doc, page, path, i)
+                        if _visible_chars(fallback) > _visible_chars(text):
+                            text, used_ocr = fallback, True
                 elif settings.ocr_enabled and not ocr_warned:
                     log.warning("Scanned pages found in %s but Tesseract is not available "
                                 "(set TESSERACT_CMD). Those pages will be empty.", path.name)
@@ -106,8 +160,40 @@ def load_docx(path: Path, settings: Settings) -> Iterator[Page]:
             cells = [c.text.strip().replace("\n", " ") for c in row.cells]
             if any(cells):
                 lines.append(" | ".join(cells))
-    if lines:
-        yield Page(text="\n".join(lines), page_number=None, label="document")
+    text, used_ocr = "\n".join(lines), False
+    # Image-only DOCX (e.g. phone photos of question papers pasted into Word): OCR the body
+    # images in document order. Normal text DOCX files never reach this branch.
+    if _visible_chars(text) < MIN_CHARS_BEFORE_OCR and settings.ocr_enabled and configure_tesseract(settings):
+        ocr_texts = []
+        for name, blob in _docx_body_images(d)[:MAX_DOCX_OCR_IMAGES]:
+            try:
+                t = _ocr_image_bytes(blob)
+            except Exception as exc:  # unreadable/corrupt image: skip it
+                log.warning("Embedded-image OCR failed on %s (%s): %s", path.name, name, exc)
+                continue
+            if t.strip():
+                ocr_texts.append(t.strip())
+        if ocr_texts:
+            text, used_ocr = "\n\n".join([t for t in [text] + ocr_texts if t.strip()]), True
+    if text.strip():
+        yield Page(text=text, page_number=None, label="document", ocr=used_ocr)
+
+
+def _docx_body_images(d) -> list[tuple[str, bytes]]:
+    """Image parts referenced from the document body, in document order, each part once."""
+    from docx.oxml.ns import qn
+    out, seen = [], set()
+    for blip in d.element.body.iter(qn("a:blip")):
+        rid = blip.get(qn("r:embed"))
+        part = d.part.related_parts.get(rid) if rid else None
+        if part is None or not str(getattr(part, "content_type", "")).startswith("image/"):
+            continue
+        name = str(part.partname)
+        if name in seen:                         # the same image referenced twice: OCR once
+            continue
+        seen.add(name)
+        out.append((name, part.blob))
+    return out
 
 
 def load_pptx(path: Path, settings: Settings) -> Iterator[Page]:
