@@ -690,9 +690,10 @@ def test_admin_approval_enables_keyword_search_in_isolated_database(monkeypatch)
     ("query", "expected"),
     [
         ("Data Structures ke important topics batao", "Data Structures"),
-        ("Maths II ke first year PYQ batao", "Maths II first year PYQ"),
-        ("DBMS kya hai", "DBMS"),
-        ("ME branch syllabus", "ME branch syllabus"),
+        # PYQ-only corpus: "first year" / "PYQ" / branch words rank via hints, not all-terms matching
+        ("Maths II ke first year PYQ batao", "Maths II"),
+        ("DBMS kya hai", "database management"),     # papers spell the subject out; "DBMS" is in no chunk
+        ("ME branch syllabus", "syllabus"),
         ("batao", "batao"),
     ],
 )

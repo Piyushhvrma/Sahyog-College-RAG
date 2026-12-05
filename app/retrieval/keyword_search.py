@@ -32,15 +32,65 @@ FILLER_TERMS = frozenset({
     "please", "pls", "plz", "tell", "about", "what", "which", "are", "is", "the", "an",
     "of", "for", "give", "show", "list", "explain", "important", "imp", "topic", "topics",
     "some", "all", "can", "could", "you", "need", "want", "on", "in", "to", "and", "my", "us",
+}) | frozenset({
+    # Words describing the corpus itself. Every approved document is a previous-year paper,
+    # so "PYQ", "question paper" or "end sem" never separate one document from another, but
+    # with matchCriteria "all" they made such queries return nothing (the rewriter even expands
+    # "pyq" to "previous year question paper"), and in the relaxed pass they let unrelated
+    # papers match on generic words. Branch, semester, year and exam type still rank results
+    # through the metadata hints parsed from the original question.
+    "pyq", "pyqs", "pyp", "pyps", "previous", "prev", "year", "years", "yr", "question",
+    "questions", "ques", "paper", "papers", "qp", "qps", "exam", "exams", "examination",
+    "examinations", "sem", "semester", "semesters", "mid", "end", "midsem", "endsem",
+    "midterm", "mse", "ese", "1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th",
+    "branch", "subject", "subjects", "college", "nit", "nitrr", "raipur", "uploaded",
+    "upload", "document", "documents", "pdf", "pdfs", "file", "files", "asked", "came",
+    "repeated", "frequently", "most",
+    # Branch abbreviations (ranked through the branch hint; chunk text spells branches out)
+    "cse", "ece", "eee", "ee", "it", "me", "ce", "mme", "che", "bt", "bme",
+    # Question verbs present in almost every paper
+    "define", "write", "describe", "discuss", "derive", "prove", "how", "why", "when",
+    "where", "who", "briefly",
+    # Hinglish phrasing about past papers
+    "pichle", "pichla", "pichhle", "saal", "purane", "purana", "purani", "aaye", "aaya",
+    "aye", "puche", "pucha", "poocha", "sawal", "sawaal", "dikhao", "kuch", "koi", "liye",
+    # Phrasing about what a document says
+    "say", "says", "contain", "contains", "regarding",
 })
+# Subject abbreviations students type but papers spell out ("DBMS" occurs in no chunk; papers say
+# "Database Management System"). The Atlas index has no stemming, so each expansion uses the form
+# found in the corpus, or a word shared by singular and plural ("operating" for OS). Ambiguous
+# abbreviations (AI/ML, DE/SE, CS, FM, EM) are deliberately not expanded.
+SUBJECT_ABBREVIATIONS = {
+    "dbms": "database management", "rdbms": "database management",
+    "os": "operating", "cn": "computer networks", "ds": "data structure",
+    "oop": "object oriented", "oops": "object oriented", "oopm": "object oriented",
+    "toc": "theory computation", "coa": "computer organization", "md": "machine design",
+    "hmt": "heat transfer", "som": "strength materials", "rac": "refrigeration",
+    "bee": "basic electrical", "ps": "power system",
+}
+# "first year", "5th sem", "last year", "final semester": the period is a hint, not content.
+# Removed as a phrase so "Maths II" or "second law" keep their numbers.
+_PERIOD_PHRASE = re.compile(
+    r"\b(?:[1-8](?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|seventh|eighth|final|last)"
+    r"\s+(?:year|yr|sem|semester)s?\b",
+    re.I,
+)
 
 
 def keyword_query(query: str) -> str:
-    """Drop conversational filler so all-terms matching keys on subject/content words.
+    """Drop conversational filler and corpus-generic words so all-terms matching keys on
+    subject/content words.
 
     Returns the original query if nothing meaningful would remain."""
-    terms = re.findall(r"[\w]+", query, flags=re.UNICODE)
-    kept = [term for term in terms if term.casefold() not in FILLER_TERMS]
+    terms = re.findall(r"[\w]+", _PERIOD_PHRASE.sub(" ", query), flags=re.UNICODE)
+    kept: list[str] = []
+    for term in terms:
+        folded = term.casefold()
+        if folded in SUBJECT_ABBREVIATIONS:
+            kept.extend(SUBJECT_ABBREVIATIONS[folded].split())
+        elif folded not in FILLER_TERMS:
+            kept.append(term)
     return " ".join(kept) if kept else query
 
 

@@ -37,6 +37,38 @@ def redact_identifiers(text: str) -> str:
     return _STUDENT_ID.sub(lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}", text)
 
 
+# --- Contact-detail redaction ----------------------------------------------------------------
+# Exam papers carry staff submission/query addresses, a faculty mobile, and compilers' personal
+# "connect with me" blocks. None of it helps answer academic questions, so it is removed before
+# chunking and embedding. Names, institute landlines (STD-code numbers), domain-only mentions
+# such as "addresses ending with @nic.in", marks, years and subject codes are left unchanged.
+_EMAIL = re.compile(
+    r"\b[A-Za-z0-9][A-Za-z0-9._%+-]*(?:"
+    r"@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"                          # name@domain.tld
+    r"|[ \t]?@[ \t]?(?:e?g[ \t]?mail|yahoo|outlook|hotmail|rediffmail)[ \t]?\.[ \t]?com"  # OCR-spaced
+    r"|[ \t]?@[ \t]?[A-Za-z0-9-]+[ \t]?\.[ \t]?ac[ \t]?\.[ \t]?in"               # OCR-spaced x.ac.in
+    r")\b",
+    re.I,
+)
+# Indian mobile numbers: 10 digits starting 6-9, optional +91 / 91 / 0091 prefix, optional
+# 5+5 split. Not part of a longer number or word, so landlines like 0771-2254600 survive.
+_MOBILE = re.compile(r"(?<![\w+])(?:(?:\+|00)?91[ \-]?)?[6-9]\d{4}[ \-]?\d{5}(?!\d)")
+# Personal profile links: the LinkedIn handle (often on the next OCR line, and containing the
+# person's name) and URL-shortener paths pointing to a profile.
+_PROFILE = re.compile(
+    r"(linked[ \t]?in[ \t]?\.[ \t]?com[ \t]?/[ \t]?in)\b[ \t/]*\n?[ \t]*[^\n]{1,60}"
+    r"|(bit[ \t]?\.[ \t]?ly)[ \t]*/[ \t]*\S+",
+    re.I,
+)
+
+
+def redact_contacts(text: str) -> str:
+    """Replace email addresses, Indian mobile numbers and personal profile handles/links."""
+    text = _EMAIL.sub(REDACTED, text)
+    text = _MOBILE.sub(REDACTED, text)
+    return _PROFILE.sub(lambda m: f"{m.group(1) or m.group(2)}/{REDACTED}", text)
+
+
 def clean_text(text: str) -> str:
     text = unicodedata.normalize("NFKC", text)
     text = text.replace("\r\n", "\n").replace("\r", "\n")
@@ -44,7 +76,7 @@ def clean_text(text: str) -> str:
     text = _HYPHEN_BREAK.sub(r"\1\2", text)
     lines = [_MULTI_SPACE.sub(" ", ln).strip() for ln in text.split("\n")]
     lines = [ln for ln in lines if not _PAGE_NUM_LINE.match(ln)]
-    text = redact_identifiers("\n".join(lines))
+    text = redact_contacts(redact_identifiers("\n".join(lines)))
     return _MULTI_NL.sub("\n\n", text).strip()
 
 

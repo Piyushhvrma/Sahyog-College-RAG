@@ -3,9 +3,10 @@ import logging
 from typing import Any, Optional
 
 from pymongo.database import Database
+from pymongo.errors import OperationFailure
 
 from app.config.settings import Settings, get_settings
-from app.embeddings.gemini_embedder import GeminiEmbedder
+from app.embeddings.gemini_embedder import EmbeddingError, GeminiEmbedder
 from app.ingestion.metadata import (extract_academic_year, extract_branch, extract_doc_type,
                                     extract_semester)
 from app.rag.query_rewriter import rewrite_query
@@ -132,15 +133,22 @@ def hybrid_search(db: Database, embedder: GeminiEmbedder, query: str, top_k: int
         filters=flt,
         index_name=settings.rag_text_search_index_name,
     )
+    vec_results: list[dict] = []
+    fusion = "keyword_only"
     if settings.vector_search_enabled:
-        qvec = embedder.embed_query(rewritten)
-        vec_results = vector_search(db, qvec, limit=candidates, filters=flt)
-        fused = rrf_fuse([vec_results, kw_results], k=60)
-        fusion = "rrf(k=60)"
-    else:
-        vec_results = []
-        fused = rrf_fuse([kw_results], k=60)
-        fusion = "keyword_only"
+        # The vector leg is optional: a Gemini quota/rate-limit/transport failure or a missing
+        # vector index must not take down college search when keyword hits are available.
+        try:
+            qvec = embedder.embed_query(rewritten)
+            vec_results = vector_search(db, qvec, limit=candidates, filters=flt)
+            fusion = "rrf(k=60)"
+        except (EmbeddingError, OperationFailure, Exception) as exc:  # noqa: BLE001 - optional leg
+            # (includes raw httpx transport errors, which the embedder does not wrap)
+            log.warning("Vector search unavailable (%s); using keyword results only.",
+                        type(exc).__name__)
+            vec_results = []
+            fusion = f"keyword_only (vector unavailable: {type(exc).__name__})"
+    fused = rrf_fuse([vec_results, kw_results], k=60) if vec_results else rrf_fuse([kw_results], k=60)
     fused = apply_boosts(fused, query_hints(query))
     final = order_for_reading(select_results(fused, top_k))
     return {

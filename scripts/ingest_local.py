@@ -65,6 +65,7 @@ def run() -> int:
             print("Ingestion cancelled; no MongoDB writes were made.")
             return 0
 
+    embedder = GeminiEmbedder(settings)
     try:
         db = get_db(settings)
         db.command("ping")
@@ -72,15 +73,17 @@ def run() -> int:
         summary = run_local_ingestion(
             db,
             settings.local_knowledge_path,
-            GeminiEmbedder(settings),
+            embedder,
             settings=settings,
             limit=args.limit,
         )
     except Exception as exc:
         print(f"ERROR: Local ingestion stopped ({type(exc).__name__}).")
+        print(f"Gemini usage before stop: {json.dumps(embedder.stats)}")
         return 1
     print("\n=== Local ingestion summary ===")
     print(json.dumps(summary.as_dict(), indent=2))
+    print(f"Gemini usage: {json.dumps(embedder.stats)}")
     return 1 if summary.failed or summary.scan_status != "complete" else 0
 
 

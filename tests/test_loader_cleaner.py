@@ -3,7 +3,7 @@ import docx
 from pptx import Presentation
 
 from app.config.settings import get_settings
-from app.ingestion.cleaner import clean_pages, clean_text, redact_identifiers
+from app.ingestion.cleaner import clean_pages, clean_text, redact_contacts, redact_identifiers
 from app.ingestion.loader import ExtractionError, Page, load_document
 import pytest
 
@@ -152,6 +152,76 @@ def test_redaction_does_not_cross_lines():
 def test_clean_text_applies_redaction():
     out = clean_text("NIT Raipur  End Semester Exam\nRoll No: 25116083\nQ1. Define a tree. (5 marks)")
     assert out == "NIT Raipur End Semester Exam\nRoll No: [REDACTED]\nQ1. Define a tree. (5 marks)"
+
+
+# --- contact-detail redaction (formats modelled on the corpus audit; all values invented) ---
+@pytest.mark.parametrize("raw, expected", [
+    # staff submission / query addresses on digital-exam papers
+    ("should be submitted to the email id -abcdefgh.min@nitrr.ac.in on or before 5:00 PM",
+     "should be submitted to the email id -[REDACTED] on or before 5:00 PM"),
+    ("should be submitted to the email id – rkverma.min@nitrr.ac.in on or before 1:00 PM",
+     "should be submitted to the email id – [REDACTED] on or before 1:00 PM"),
+    ("Send the PDF file by mail to someone.chem@nitrr.ac.in before 1:30 PM",
+     "Send the PDF file by mail to [REDACTED] before 1:30 PM"),
+    ("you can email the file to abc123@nitrr.ac.in. Subject line of your Email",
+     "you can email the file to [REDACTED]. Subject line of your Email"),
+    ("(2) Email ID: prof.name.mech2021@gmail.com within stipulated time",
+     "(2) Email ID: [REDACTED] within stipulated time"),
+    # OCR-distorted domains and labels
+    ("E-mail: registrar@nitrrac.in", "E-mail: [REDACTED]"),
+    ("Email: hod.mme@ritr.acin", "Email: [REDACTED]"),
+    ("i mail:student.name@egmail.com", "i mail:[REDACTED]"),
+    ("— & mail:Student.Name21@GMAIL.COM", "— & mail:[REDACTED]"),
+    ("Mall. registrar@nitrr.ac.in", "Mall. [REDACTED]"),
+    ("contact: student.name @ gmail . com", "contact: [REDACTED]"),         # OCR-spaced
+    ("contact: student.name@g mail.com", "contact: [REDACTED]"),
+    ("write to examcell @ nitrr . ac . in", "write to [REDACTED]"),
+    # Indian mobile numbers
+    ("Dr. A. B. Sharma/ 9876543210 / faculty@nitrr.ac.in", "Dr. A. B. Sharma/ [REDACTED] / [REDACTED]"),
+    ("Mob: +91 98765 43210", "Mob: [REDACTED]"),
+    ("Mobile- +91-9876543210.", "Mobile- [REDACTED]."),
+    ("WhatsApp 919876543210", "WhatsApp [REDACTED]"),
+    ("call 6123456789 for queries", "call [REDACTED] for queries"),
+    # personal profile links (handle line carries the person's name)
+    ("CONNECT. ME ON:\nmail:student.name@gmail.com\nLinkedin:https:// www.linkedin.com/in\n7426student_name",
+     "CONNECT. ME ON:\nmail:[REDACTED]\nLinkedin:https:// www.linkedin.com/in/[REDACTED]"),
+    ("www. linkedin.com/in / 7426student name\nNext question", "www. linkedin.com/in/[REDACTED]\nNext question"),
+    ("profile: https://www.linkedin.com/in/student-name-123", "profile: https://www.linkedin.com/in/[REDACTED]"),
+    ("€din:https:’/bit.ly /4abCdEf", "€din:https:’/bit.ly/[REDACTED]"),
+])
+def test_contact_details_are_redacted(raw, expected):
+    assert redact_contacts(raw) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "ensure that the email address ending with\n@nic.in are directed to their mail server",   # question text
+    "Users with addresses ending in @nic.in must use the secure gateway.",
+    "Fax: 0771-2254600 Phone: 0771-2252700",                       # institute landlines
+    "phone: 91-771.2252700 Website: www.nitrr.ac.in",
+    "Website: www.nitrr.ac.in G.E. Road, Raipur - 492010 (C.G.)",
+    "Max Marks: 70 Time: 3 Hrs Subject Code: MA101002MA Date: 22.11.2025",
+    "Q.5 Convert 1234567890 to binary and find the 2's complement of 4294967295.",
+    "The population grew from 5123456789 to 5234567890 (not mobile: start with 5).",
+    "Avogadro's number is 6.022 x 10^23 and c = 299792458 m/s.",
+    "ISBN 9780131103627 and order id 98765432101234 are not phone numbers.",
+    "Dr. A. B. Sharma, Department of Mining Engineering",           # names are kept
+    "Explain the LinkedIn data model and the use of URL shorteners like bit.ly in analytics.",
+    "Roll No: [REDACTED] Q1. Define a tree. (5 marks)",
+])
+def test_academic_content_is_not_contact_redacted(text):
+    assert redact_contacts(text) == text
+
+
+def test_clean_text_applies_both_redactions_in_order():
+    raw = ("Roll No: 25116083\nFor any queries contact: Dr. A. B. Sharma / 9876543210 / ab.sharma@nitrr.ac.in\n"
+           "Q1. Define a tree. (5 marks)")
+    assert clean_text(raw) == ("Roll No: [REDACTED]\nFor any queries contact: Dr. A. B. Sharma / [REDACTED] / [REDACTED]\n"
+                               "Q1. Define a tree. (5 marks)")
+
+
+def test_contact_redaction_survives_page_cleaning():
+    pages = clean_pages([Page(text="Q1 (5)\nmail: some.one@gmail.com", page_number=3, label=None, ocr=True)])
+    assert pages[0].text == "Q1 (5)\nmail: [REDACTED]" and pages[0].page_number == 3
 
 
 # --- embedded-image OCR fallback (offline: Tesseract is faked, rendered-page OCR is simulated) ---
