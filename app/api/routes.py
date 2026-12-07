@@ -208,6 +208,9 @@ def set_approval(file_id: str, body: ApprovalRequest, db: Database = Depends(get
     db[DOCUMENTS].update_one({"file_id": file_id}, {"$set": {"approved": body.approved}})
     # chunks carry a denormalised copy of `approved` so vector/keyword filters stay fast
     res = db[CHUNKS].update_many({"document_id": file_id}, {"$set": {"approved": body.approved}})
+    # The PYQ analytics index must never show a document whose approval just changed.
+    from app.analytics.index import cache as analytics_cache
+    analytics_cache.invalidate()
     return {"file_id": file_id, "approved": body.approved, "chunks_updated": res.modified_count}
 
 

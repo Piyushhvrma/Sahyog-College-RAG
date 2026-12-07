@@ -32,6 +32,8 @@ FILLER_TERMS = frozenset({
     "please", "pls", "plz", "tell", "about", "what", "which", "are", "is", "the", "an",
     "of", "for", "give", "show", "list", "explain", "important", "imp", "topic", "topics",
     "some", "all", "can", "could", "you", "need", "want", "on", "in", "to", "and", "my", "us",
+    # "any other subject PYQs" matched exam instructions ("attempt any ... other") on these words
+    "any", "other", "another",
 }) | frozenset({
     # Words describing the corpus itself. Every approved document is a previous-year paper,
     # so "PYQ", "question paper" or "end sem" never separate one document from another, but

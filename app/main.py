@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.api.analytics_routes import router as analytics_router
 from app.api.routes import close_embedder, internal, public
 from app.config.settings import get_settings
 from app.drive.runner import SyncRunner
@@ -36,6 +37,7 @@ def create_app() -> FastAPI:
     app.state.sync_runner = SyncRunner()
     app.include_router(public)
     app.include_router(internal)
+    app.include_router(analytics_router)
     return app
 
 

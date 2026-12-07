@@ -14,7 +14,9 @@ EXPANSIONS = {
     r"\btt\b": "timetable",
     r"\bpyp\b": "previous year paper",
 }
-_FOLLOWUP = re.compile(r"\b(it|that|this|those|them|same|also|what about|and for|there)\b", re.I)
+# "it" is a follow-up pronoun only as "it"/"It": "IT" is the Information Technology branch
+# ("Sem 7 IT distributed systems PYQs" is a new question, not a follow-up).
+_FOLLOWUP = re.compile(r"\b(?:[iI]t|(?i:that|this|those|them|same|also|what about|and for|there))\b")
 # Hinglish follow-ups such as "aur Graph Traversal ke baare mein..." or "iske examples do".
 _HINGLISH_FOLLOWUP = re.compile(
     r"^(?:aur|phir|toh)\b|\b(?:iske|uske|isme|usme|iska|uska|inke|unke)\b", re.I
