@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from typing import Any, Optional
 
 from app.analytics.catalog import BY_NAME, catalogue_summary, resolve_query
+from app.analytics.display import present, with_display
 from app.analytics.extract import content_words
 from app.analytics.index import Index, Paper, _term_sort
 from app.analytics.topics import is_curated, topic_patterns
@@ -106,7 +107,7 @@ def _session_range(papers: list[Paper]) -> Optional[dict]:
 
 def _sample_questions(index: Index, p: Paper, n: int = 5) -> list[dict]:
     qs = [q for q in p.questions if not q.uncertain] or p.questions
-    return [{"text": q.text, **index.citation(q)} for q in qs[:n]]
+    return [with_display({"text": q.text, **index.citation(q)}) for q in qs[:n]]
 
 
 # ------------------------------------------------------------------------------------------------------
@@ -211,8 +212,8 @@ def related_questions(index: Index, filters: dict, res: dict, n: int = 8) -> lis
             hit = next((ph for ph in phrases if re.search(rf"\b{re.escape(ph)}", low)), None)
             if hit and p.subject not in set(res["subjects"] or []):
                 seen.add(q.norm)
-                out.append({"text": q.text, "matched_phrase": hit, "relation": "related (not from a paper of the "
-                            "requested subject)", **index.citation(q)})
+                out.append(with_display({"text": q.text, "matched_phrase": hit, "relation": "related (not from a "
+                                         "paper of the requested subject)", **index.citation(q)}))
     # Strongest phrases first (a subject's own name before loose keywords such as "middleware").
     rank = {ph: i for i, ph in enumerate(sorted(phrases, key=lambda ph: (ph not in {a.lower() for name in
             res["subjects"] or [] for a in (BY_NAME[name].aliases if name in BY_NAME else ())}, phrases.index(ph))))}
@@ -245,7 +246,7 @@ def questions(index: Index, filters: dict, text: Optional[str] = None, topic: Op
     n = _bounded(limit, 15)
     return {"resolution": res, "total_questions": len(hits), "offset": offset,
             "distinct_papers": len({p.id for p, _ in hits}),
-            "questions": [{"text": q.text, "uncertain_extraction": q.uncertain, **index.citation(q)}
+            "questions": [with_display({"text": q.text, "uncertain_extraction": q.uncertain, **index.citation(q)})
                           for p, q in hits[offset:offset + n]],
             "coverage": coverage(index, ps, extra)}
 
@@ -274,7 +275,8 @@ def repeats(index: Index, filters: dict, kind: str = "all", limit: Optional[int]
         },
         "exact": [_fmt_repeat(r) for r in exact[:n]] if kind in ("all", "exact") else [],
         "changed_values": [_fmt_repeat(r) for r in changed[:n]] if kind in ("all", "exact", "changed") else [],
-        "possible_near": near[:n] if kind in ("all", "near") else [],
+        "possible_near": [{**r, "a": with_display(r["a"]), "b": with_display(r["b"])} for r in near[:n]]
+        if kind in ("all", "near") else [],
         "near_note": NEAR_NOTE,
         "recurring_topics": topic["topics"] if topic else [],
         "teacher_attribution": {"available": False, "statement": TEACHER_STATEMENT},
@@ -291,8 +293,10 @@ def _fmt_repeat(r: dict) -> dict:
         if key not in seen:
             seen.add(key)
             cites.append(c)
+    shown = present(r.get("text") or (r.get("texts") or [""])[0])
     return {**{k: v for k, v in r.items() if k not in ("occasions", "citations")}, "appeared_in": occ,
-            "distinct_examinations": len(occ), "citations": cites[:6]}
+            "distinct_examinations": len(occ), "citations": cites[:6],
+            "display_text": shown["display_text"], "ocr_quality": shown["ocr_quality"]}
 
 
 def _repeat_conclusion(exact: int, changed: int, near: int, dated: int) -> str:
@@ -362,7 +366,7 @@ def _topic_row(index: Index, subject: str, label: str, hits: list, total: int, k
     return {"subject": subject, "topic": label, "kind": kind, "papers": len(hits), "papers_total": total,
             "coverage_pct": round(100 * len(hits) / max(1, total)), "sessions": terms,
             "latest_session": terms[-1] if terms else None,
-            "examples": [{"text": shown(q), **index.citation(q)} for _, q in examples]}
+            "examples": [with_display({"text": shown(q), **index.citation(q)}) for _, q in examples]}
 
 
 def priorities(index: Index, filters: dict) -> dict:

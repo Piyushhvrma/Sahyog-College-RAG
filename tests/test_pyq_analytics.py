@@ -400,7 +400,7 @@ def test_endpoint_returns_503_without_details_when_index_fails():
     from pymongo.errors import ServerSelectionTimeoutError
 
     class Broken:
-        def get(self, _db):
+        def get(self, _db, wait_s=None):
             raise ServerSelectionTimeoutError("No servers found for the mongodb cluster (internal detail)")
 
     app = FastAPI()
@@ -427,3 +427,238 @@ def test_any_other_is_filler_in_keyword_queries():
     from app.retrieval.keyword_search import keyword_query
     assert keyword_query("any other subject pyqs") == "any other subject pyqs"     # nothing left -> original
     assert keyword_query("any other strata control questions") == "strata control"
+
+
+# ---- first request after a cold start: background build, bounded waits, structured 503s ---------------
+from app.analytics.index import AnalyticsUnavailable, AnalyticsWarmingUp  # noqa: E402
+from pymongo.errors import ServerSelectionTimeoutError  # noqa: E402
+
+
+def _fixture_data():
+    return [doc("a", "1ST YEAR/x/a.pdf")], [chunk("a", 1, ds_paper("Autumn 2022"))]
+
+
+def _slow_loader(seconds, calls=None):
+    def load(_db):
+        if calls is not None:
+            calls.append(1)
+        time.sleep(seconds)
+        return _fixture_data()
+    return load
+
+
+def test_first_request_after_cold_start_gets_warming_up_then_the_index():
+    calls = []
+    c = AnalyticsCache(check_interval_s=3600, loader=_slow_loader(0.6, calls), fingerprinter=lambda _db: "fp")
+    with pytest.raises(AnalyticsWarmingUp) as exc:
+        c.get(None, wait_s=0.1)                       # the request never runs the build itself
+    assert exc.value.retry_after >= 5
+    index = c.get(None, wait_s=5)                     # the background build finishes and is served
+    assert index.stats["papers"] == 1 and len(calls) == 1 and c.builds == 1
+
+
+def test_concurrent_first_requests_share_one_background_build():
+    calls = []
+    c = AnalyticsCache(check_interval_s=3600, loader=_slow_loader(0.5, calls), fingerprinter=lambda _db: "fp")
+    outcomes = []
+
+    def ask():
+        try:
+            outcomes.append(c.get(None, wait_s=0.05))
+        except AnalyticsWarmingUp:
+            outcomes.append("warming")
+
+    threads = [threading.Thread(target=ask) for _ in range(10)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert outcomes.count("warming") == 10 and len(calls) == 1
+    assert c.get(None, wait_s=5) is c.get(None, wait_s=5) and len(calls) == 1
+
+
+def test_slow_first_mongodb_connection_is_retried_inside_the_build():
+    attempts = {"n": 0}
+
+    def flaky_fingerprint(_db):
+        attempts["n"] += 1
+        if attempts["n"] == 1:          # observed locally: the first operation of a fresh process timed out
+            raise ServerSelectionTimeoutError("first connection exceeded server selection")
+        return "fp"
+
+    c = AnalyticsCache(check_interval_s=3600, loader=lambda _db: _fixture_data(), fingerprinter=flaky_fingerprint,
+                       retry_delays_s=(0, 0))
+    assert c.get(None, wait_s=5).stats["papers"] == 1 and attempts["n"] == 2
+
+
+def test_persistent_failure_is_reported_as_unavailable_and_retried_later(monkeypatch):
+    import app.analytics.index as idx
+
+    def down(_db):
+        raise ServerSelectionTimeoutError("cluster unreachable")
+
+    c = AnalyticsCache(check_interval_s=3600, loader=lambda _db: _fixture_data(), fingerprinter=down,
+                       retry_delays_s=(0,))
+    with pytest.raises(AnalyticsUnavailable):
+        c.get(None, wait_s=5)
+    with pytest.raises(AnalyticsUnavailable):          # within the back-off window: no build storm
+        c.get(None, wait_s=5)
+    assert c.status()["last_error"] == "ServerSelectionTimeoutError"
+    monkeypatch.setattr(idx, "FAILED_BUILD_RETRY_S", 0)
+    c.fingerprinter = lambda _db: "fp"
+    assert c.get(None, wait_s=5).stats["papers"] == 1
+
+
+def test_index_built_before_an_approval_change_is_never_served():
+    release = threading.Event()
+
+    def blocking_loader(_db):
+        release.wait(5)
+        return _fixture_data()
+
+    c = AnalyticsCache(check_interval_s=3600, loader=blocking_loader, fingerprinter=lambda _db: "fp")
+    c.start_build(None)
+    c.invalidate()                                     # approval changed while the build was running
+    release.set()
+    index = c.get(None, wait_s=5)                      # a second build runs for the new generation
+    assert c.builds == 2 and c.status()["ready"] is True and index is c.get(None, wait_s=5)
+
+
+def test_a_new_build_never_inherits_the_previous_builds_done_signal():
+    c = AnalyticsCache(check_interval_s=3600, loader=_slow_loader(0), fingerprinter=lambda _db: "fp")
+    c.get(None, wait_s=5)
+    with c._lock:                                      # completion is published atomically with _building
+        assert c._done.is_set() and c._building is False
+    c.loader = _slow_loader(0.5)
+    c.invalidate()
+    c.start_build(None)
+    assert not c._done.is_set()                        # waiters block instead of spinning
+    assert c.get(None, wait_s=5).stats["papers"] == 1
+
+
+def test_a_detected_data_change_bumps_the_generation_once_for_concurrent_requests():
+    calls = []
+    state = {"fp": "v1", "held": 0}
+    held_lock = threading.Lock()
+    both_checked = threading.Barrier(2, timeout=5)
+
+    def fingerprint(_db):
+        if state["fp"] == "v2" and threading.current_thread().name != "pyq-analytics-build":
+            with held_lock:
+                hold = state["held"] < 2
+                state["held"] += 1
+            if hold:
+                both_checked.wait()                    # both requests see the change before either reacts
+        return state["fp"]
+
+    c = AnalyticsCache(check_interval_s=0, loader=_slow_loader(0, calls), fingerprinter=fingerprint)
+    c.get(None, wait_s=5)
+    state["fp"] = "v2"
+    threads = [threading.Thread(target=lambda: c.get(None, wait_s=5)) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(calls) == 2 and c.builds == 2           # one rebuild for the change, not one per request
+    assert c.get(None, wait_s=5).fingerprint == "v2"
+
+
+def test_endpoint_returns_structured_warming_up_and_unavailable(monkeypatch):
+    from app.api import analytics_routes
+
+    class Warming:
+        def get(self, _db, wait_s=None):
+            raise AnalyticsWarmingUp(25)
+
+    class Down:
+        def get(self, _db, wait_s=None):
+            raise AnalyticsUnavailable("ServerSelectionTimeoutError")
+
+    app = FastAPI()
+    app.include_router(analytics_routes.router)
+    app.dependency_overrides[analytics_routes.get_database] = lambda: None
+    h = {"X-RAG-Secret": SECRET}
+    monkeypatch.setattr(analytics_routes, "cache", Warming())
+    r = TestClient(app).post("/analytics/repeats", json={}, headers=h)
+    assert r.status_code == 503 and r.headers["Retry-After"] == "25"
+    assert r.json()["detail"]["status"] == "warming_up" and r.json()["detail"]["retry_after"] == 25
+    monkeypatch.setattr(analytics_routes, "cache", Down())
+    r = TestClient(app).post("/analytics/repeats", json={}, headers=h)
+    assert r.status_code == 503 and r.json()["detail"]["status"] == "unavailable"
+    assert "Selection" not in r.text and "mongodb" not in r.text.lower()
+
+
+def test_startup_prebuild_runs_in_the_background_and_health_is_not_blocked(monkeypatch):
+    import app.main as main
+    started = []
+    fake = AnalyticsCache(check_interval_s=3600, loader=_slow_loader(2.0), fingerprinter=lambda _db: "fp")
+    original_start = fake.start_build
+    monkeypatch.setattr(fake, "start_build", lambda **kw: started.append(kw) or original_start(db=None))
+    monkeypatch.setattr(main, "analytics_cache", fake)
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    from app.config.settings import get_settings
+    get_settings.cache_clear()
+    began = time.time()
+    with TestClient(main.create_app()) as client:
+        assert client.get("/health").status_code == 200
+        assert time.time() - began < 1.5                    # /health answered while the build is running
+        assert started and fake.status()["building"] is True
+
+
+def test_startup_prebuild_is_skipped_in_tests(monkeypatch):
+    import app.main as main
+    fake = AnalyticsCache(check_interval_s=3600, loader=_slow_loader(0), fingerprinter=lambda _db: "fp")
+    monkeypatch.setattr(main, "analytics_cache", fake)
+    with TestClient(main.create_app()):
+        pass
+    assert fake.status()["building"] is False and fake.builds == 0
+
+
+# ---- OCR display quality (display only: original text, citations and counts unchanged) ----------------
+def test_ocr_debris_is_trimmed_with_a_visible_marker_and_flagged():
+    from app.analytics.display import OMITTED, present
+    bfs = present("Apply Breadth-first search algorithm to traverse graph considering V; as the starting point. "
+                  "Vi is Va Mera) : Ms , pie ~S")
+    assert bfs["display_text"] == ("Apply Breadth-first search algorithm to traverse graph considering V; as the "
+                                   f"starting point. {OMITTED}")
+    assert bfs["ocr_quality"] == "partial"
+    sparse = present("Create a sparse matrix from yourself and explain their representation. + . : . P3")
+    assert sparse["display_text"].endswith(f"representation. {OMITTED}")
+    noisy_start = present("Structures? wh ; OR at is Sparse Matrix? Explain in detail with its representations.")
+    assert noisy_start["ocr_quality"] == "partial" and "Sparse Matrix?" in noisy_start["display_text"]
+
+
+def test_clean_questions_and_mathematics_are_untouched():
+    from app.analytics.display import present
+    for text in ["Explain the representation of a sparse matrix in memory with a suitable example.",
+                 "Find the value of A + B * C - D / E for A = 2, B = 3, C = 4, D = 8 and E = 2.",
+                 "Solve (D2 - 2D + 4)y = x4 + 3x2 - 5x + 2 by the method of undetermined coefficients.",
+                 "Consider a binary memory less source X with two Symbols x1 and x2 . Prove that H(x) is maximum."]:
+        assert present(text) == {"display_text": text, "ocr_quality": "good", "trimmed": False}, text
+
+
+def test_matrices_numbers_and_marks_tags_are_never_cut():
+    from app.analytics.display import present
+    for text in ["Find the inverse of the matrix using Gauss Jordan method : | 2 1 | | 1 3 |",
+                 "Write a C program to find GCD of a and b using recursion. [CO2] [5M]",
+                 "Explain normalization up to BCNF with example. (CO4) [BL3] 10 M",
+                 "Find the eigen values of the matrix A = [ 1 2 ; 3 4 ]"]:
+        shown = present(text)
+        assert shown["display_text"] == text and shown["trimmed"] is False, text
+    assert present("Find the inverse of the matrix using Gauss Jordan method : | 2 1 | | 1 3 |")[
+        "ocr_quality"] == "good"
+
+
+def test_display_fields_keep_original_text_citations_and_counts():
+    noisy = "Q.1 Explain the representation of a sparse matrix in memory with a suitable example. Vi Va Ms ~S [5] "
+    docs = [doc("a", "1ST YEAR/x/2022.pdf"), doc("b", "1ST YEAR/x/2023.pdf")]
+    ix = _index(docs, [chunk("a", 3, header("Data Structure", "Autumn 2022") + noisy + Q_LIST + Q_STACK),
+                       chunk("b", 7, header("Data Structure", "Autumn 2023") + noisy + Q_HANOI + Q_QUEUE)])
+    out = analysis.repeats(ix, {"subject": "Data Structures"})
+    row = out["exact"][0]
+    assert out["summary"]["exact_repeats"] == len(ix.exact) == 1           # counts unchanged by display
+    assert row["text"].endswith("Vi Va Ms ~S")                              # original extracted text kept
+    assert row["display_text"].endswith("[unreadable text omitted]") and row["ocr_quality"] == "partial"
+    assert {(c["file_name"], c["page"]) for c in row["citations"]} == {("2022.pdf", 3), ("2023.pdf", 7)}
+    q = analysis.questions(ix, {"subject": "Data Structures"}, text="sparse matrix")["questions"][0]
+    assert q["page"] in (3, 7) and "display_text" in q and q["text"] != q["display_text"]

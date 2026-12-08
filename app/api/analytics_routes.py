@@ -11,9 +11,10 @@ from pymongo.database import Database
 from pymongo.errors import PyMongoError
 
 from app.analytics import analysis
-from app.analytics.index import Index, cache
+from app.analytics.index import AnalyticsUnavailable, AnalyticsWarmingUp, Index, cache
 from app.api.routes import get_database
 from app.api.security import require_secret
+from app.config.settings import Settings, get_settings
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/analytics", dependencies=[Depends(require_secret)])
@@ -48,15 +49,28 @@ class RepeatsRequest(Filters):
     kind: Literal["all", "exact", "changed", "near", "topics"] = "all"
 
 
-def get_index(db: Database = Depends(get_database)) -> Index:
+UNAVAILABLE = {"status": "unavailable", "message": "PYQ analytics are temporarily unavailable."}
+
+
+def get_index(db: Database = Depends(get_database), settings: Settings = Depends(get_settings)) -> Index:
+    """The analytics index, without ever building it inside this request: a request waits at most
+    ANALYTICS_WAIT_SECONDS for the background build, then gets a structured 503 the portal can explain."""
     try:
-        return cache.get(db)
+        return cache.get(db, wait_s=settings.analytics_wait_seconds)
+    except AnalyticsWarmingUp as exc:
+        log.info("PYQ analytics index still building; asked the client to retry in %ss", exc.retry_after)
+        raise HTTPException(503, {"status": "warming_up", "retry_after": exc.retry_after,
+                                  "message": "The PYQ analytics index is being prepared; retry shortly."},
+                            headers={"Retry-After": str(exc.retry_after)}) from exc
+    except AnalyticsUnavailable as exc:
+        log.error("PYQ analytics index unavailable (%s)", exc)
+        raise HTTPException(503, UNAVAILABLE) from exc
     except PyMongoError as exc:
         log.error("Analytics index unavailable (%s)", type(exc).__name__)
-        raise HTTPException(503, "PYQ analytics are temporarily unavailable") from exc
+        raise HTTPException(503, UNAVAILABLE) from exc
     except Exception as exc:  # noqa: BLE001 - never leak internals
         log.exception("Analytics index build failed")
-        raise HTTPException(503, "PYQ analytics are temporarily unavailable") from exc
+        raise HTTPException(503, UNAVAILABLE) from exc
 
 
 def _run(fn: Callable, *args, **kwargs):

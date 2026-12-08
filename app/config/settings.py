@@ -50,6 +50,11 @@ class Settings(BaseSettings):
     sync_interval_minutes: int = Field(default=360, ge=1, le=10080)
     embed_batch_size: int = Field(default=16, ge=1, le=100)
     embed_min_interval_s: float = Field(default=0.7, ge=0)
+    # PYQ analytics: build the in-memory index in the background at startup, and let a request wait at most
+    # this long for an in-progress build before answering 503 "warming_up" (kept well below the portal's
+    # 60 s RAG timeout). Defaults need no environment change.
+    analytics_prebuild: bool = True
+    analytics_wait_seconds: int = Field(default=20, ge=1, le=50)
 
     @field_validator("embedding_dimensions")
     @classmethod

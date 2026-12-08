@@ -24,6 +24,8 @@ from dataclasses import dataclass, field
 from itertools import combinations
 from typing import Any, Callable, Optional
 
+from pymongo.errors import AutoReconnect, NetworkTimeout, ServerSelectionTimeoutError
+
 from app.analytics.catalog import BY_NAME, match_header
 from app.analytics.extract import (SUBJECT_HEADER, content_words, first_year_folder, folder_branch, folder_semester,
                                    header_fields, masked, normalize, read_course_code, read_exam_type,
@@ -558,16 +560,50 @@ def fingerprint_of(rows: list[dict]) -> str:
     return h.hexdigest()
 
 
+class AnalyticsWarmingUp(Exception):
+    """The index is being built and was not ready within the caller's wait budget."""
+
+    def __init__(self, retry_after: int):
+        super().__init__(f"PYQ analytics index is being built; retry in {retry_after}s")
+        self.retry_after = retry_after
+
+
+class AnalyticsUnavailable(Exception):
+    """The last index build failed; another build is attempted on a later request."""
+
+
+# The first MongoDB operation of a fresh process can exceed the 8 s server-selection limit (observed locally:
+# the analytics index's first read failed with ServerSelectionTimeoutError, /search worked 2 s later).
+# These errors are retried inside the background build instead of failing the student's request.
+TRANSIENT_DB_ERRORS = (ServerSelectionTimeoutError, AutoReconnect, NetworkTimeout)
+BUILD_RETRY_DELAYS_S = (3, 8)
+FAILED_BUILD_RETRY_S = 15
+DEFAULT_RETRY_AFTER_S = 20
+
+
 class AnalyticsCache:
-    """One index per process. `loader(db)` -> (documents, chunks); `fingerprinter(db)` -> str."""
+    """One index per process, built in a background thread so no request ever runs the build itself.
+
+    `loader(db)` -> (documents, chunks); `fingerprinter(db)` -> str. `get(db, wait_s)` returns the current
+    index, or waits up to `wait_s` for an in-progress build and then raises AnalyticsWarmingUp. An index
+    built from data older than the latest invalidate() (approval change) is never returned."""
 
     def __init__(self, check_interval_s: int = CHECK_INTERVAL_S,
-                 loader: Optional[Callable] = None, fingerprinter: Optional[Callable] = None):
+                 loader: Optional[Callable] = None, fingerprinter: Optional[Callable] = None,
+                 retry_delays_s: tuple = BUILD_RETRY_DELAYS_S):
         self._lock = threading.Lock()
+        self._done = threading.Event()
+        self._done.set()
         self._index: Optional[Index] = None
         self._checked_at = 0.0
-        self._stale = False
+        self._generation = 0              # bumped by invalidate() and by a changed fingerprint
+        self._built_generation = -1       # generation the current index was built for
+        self._building = False
+        self._build_started = 0.0
+        self._error: Optional[BaseException] = None
+        self._error_at = 0.0
         self.check_interval_s = check_interval_s
+        self.retry_delays_s = retry_delays_s
         self.loader = loader or self._load
         self.fingerprinter = fingerprinter or self._fingerprint
         self.builds = 0
@@ -585,29 +621,117 @@ class AnalyticsCache:
         return docs, chunks
 
     def invalidate(self):
-        self._stale = True
+        with self._lock:
+            self._generation += 1
 
-    def get(self, db) -> Index:
-        now = time.time()
-        index = self._index
-        if index is not None and not self._stale and now - self._checked_at < self.check_interval_s:
-            return index
-        with self._lock:                         # only one thread checks or rebuilds at a time
-            index = self._index
-            now = time.time()
-            if index is not None and not self._stale and now - self._checked_at < self.check_interval_s:
-                return index
-            fp = self.fingerprinter(db)
-            if index is None or self._stale or fp != index.fingerprint:
-                docs, chunks = self.loader(db)
-                index = build_index(docs, chunks, fingerprint=fp)
-                self._index = index
-                self.builds += 1
+    def status(self) -> dict:
+        with self._lock:
+            return {"ready": self._index is not None and self._built_generation == self._generation,
+                    "building": self._building, "builds": self.builds,
+                    "last_error": type(self._error).__name__ if self._error else None}
+
+    def start_build(self, db=None, db_factory: Optional[Callable] = None) -> bool:
+        """Start a background build unless one is already running. Returns True if a build was started."""
+        with self._lock:
+            if self._building:
+                return False
+            self._building = True
+            self._done.clear()
+            self._build_started = time.time()
+            generation = self._generation
+        threading.Thread(target=self._build, args=(db, db_factory, generation), daemon=True,
+                         name="pyq-analytics-build").start()
+        return True
+
+    def _build(self, db, db_factory, generation):
+        index, error = None, None
+        try:
+            if db_factory is not None:
+                db = db_factory()
+            for attempt, delay in enumerate((*self.retry_delays_s, None), start=1):
+                try:
+                    fp = self.fingerprinter(db)
+                    docs, chunks = self.loader(db)
+                    index = build_index(docs, chunks, fingerprint=fp)
+                    error = None
+                    break
+                except TRANSIENT_DB_ERRORS as exc:
+                    error = exc
+                    log.warning("PYQ analytics build attempt %s failed (%s)%s", attempt, type(exc).__name__,
+                                f"; retrying in {delay}s" if delay is not None else "; giving up")
+                    if delay is None:
+                        break
+                    time.sleep(delay)
+        except Exception as exc:  # noqa: BLE001 - reported as unavailable, never leaked to clients
+            error = exc
+            log.error("PYQ analytics build failed (%s)", type(exc).__name__)
+        finally:
+            with self._lock:
+                if index is not None:
+                    self._index = index
+                    self._built_generation = generation
+                    self._checked_at = time.time()
+                    self._error = None
+                    self.builds += 1
+                else:
+                    self._error = error or RuntimeError("build failed")
+                    self._error_at = time.time()
+                self._building = False
+                # Inside the lock: a build started right after this one must not find its event already set
+                # (waiters would then spin until it finished).
+                self._done.set()
+            if index is not None:
                 log.info("PYQ analytics index built: %s papers, %s questions in %ss",
                          index.stats["papers"], index.stats["questions"], index.build_seconds)
-            self._stale = False
-            self._checked_at = time.time()
-            return index
+
+    def _retry_after(self) -> int:
+        with self._lock:
+            previous = self._index.build_seconds if self._index else None
+            elapsed = time.time() - self._build_started if self._building else 0
+        if previous:
+            return max(5, min(60, int(previous * 2 - elapsed) + 5))
+        return DEFAULT_RETRY_AFTER_S
+
+    def get(self, db, wait_s: Optional[float] = None) -> Index:
+        """Current index, waiting at most `wait_s` seconds (None = until done) for a background build."""
+        deadline = None if wait_s is None else time.time() + wait_s
+        while True:
+            with self._lock:
+                index = self._index
+                current = index is not None and self._built_generation == self._generation
+                recently_checked = time.time() - self._checked_at < self.check_interval_s
+                building = self._building
+                recent_error = (self._error is not None and not building
+                                and time.time() - self._error_at < FAILED_BUILD_RETRY_S)
+            if current and recently_checked:
+                return index
+            if current and not building:
+                try:                                   # cheap periodic check for new/removed approvals
+                    fp = self.fingerprinter(db)
+                except TRANSIENT_DB_ERRORS:
+                    return index                       # transient blip: the index is still the latest known
+                if fp == index.fingerprint:
+                    with self._lock:
+                        self._checked_at = time.time()
+                    return index
+                with self._lock:
+                    # Data changed: never serve the old index. Bump once, even if several requests saw it.
+                    if self._index is index and self._built_generation == self._generation:
+                        self._generation += 1
+                continue
+            if recent_error:
+                raise AnalyticsUnavailable(type(self._error).__name__)
+            self.start_build(db)
+            remaining = None if deadline is None else max(0.0, deadline - time.time())
+            if not self._done.wait(timeout=remaining):
+                raise AnalyticsWarmingUp(self._retry_after())
+            with self._lock:
+                failed = self._error is not None and not self._building
+            if failed:
+                raise AnalyticsUnavailable(type(self._error).__name__)
+            # Built, but for an older generation (approval changed meanwhile): loop and build again.
+            if deadline is not None and time.time() >= deadline:
+                raise AnalyticsWarmingUp(self._retry_after())
 
 
 cache = AnalyticsCache()
