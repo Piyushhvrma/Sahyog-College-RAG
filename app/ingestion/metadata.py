@@ -27,7 +27,10 @@ DOC_TYPE_KEYWORDS = [
     ("pyq", ["pyq", "pyqs", "previous year", "question paper", "end sem", "mid sem", "endsem", "midsem"]),
     ("assignment", ["assignment", "homework", "problem set"]),
     ("lab", ["lab", "laboratory", "practical"]),
-    ("syllabus", ["syllabus", "curriculum", "scheme"]),
+    # Not bare "scheme": NIT Raipur exam papers print "CBCS Scheme" (the grading scheme) in their header, which
+    # labelled 23 question papers as syllabi. Only phrases that describe a study scheme count.
+    ("syllabus", ["syllabus", "curriculum", "scheme of studies", "scheme of study", "scheme of teaching",
+                  "teaching scheme", "scheme of examination"]),
     ("timetable", ["timetable", "time table", "schedule"]),
     ("presentation", ["presentation", "slides", "ppt"]),
     ("placement", ["placement", "placements", "internship", "recruit", "campus drive", "ctc"]),
@@ -83,6 +86,16 @@ _STUDY_YEAR = re.compile(
 _UNIT = re.compile(r"\bunit\s*(?:no\.?\s*)?([0-9]+|[ivxlcdm]+)\b", re.I)
 _CHAPTER = re.compile(r"\bchapter\s*(?:no\.?\s*)?([0-9]+|[ivxlcdm]+)\b", re.I)
 _COURSE_CODE = re.compile(r"\b([A-Z]{2,4}[\s\-]?\d{3,4}[A-Z]?)\b")
+# Artificial ordering prefix of a folder name ("01 Digital Communication", "2. Physics", "3) Maths"). Only a
+# zero-padded number or a number followed by punctuation counts, so "3D Printing", "5G Networks",
+# "8085 Microprocessor" and "2 Stroke Engines" keep their numbers.
+_ORDINAL_PREFIX = re.compile(r"^\s*(?:0\d\s*[.)_\-:]?|\d{1,2}\s*[.)_\-:])\s*(?=[A-Za-z])")
+# Printed exam-paper header: an examination word and a marks line near the start of the text.
+_EXAM_WORD = re.compile(r"(?<![a-z])(?:examinations?|exams?|(?:end|mid)[\s\-:._]*sem(?:ester)?|"
+                        r"class\s+test)(?![a-z])", re.I)
+_MARKS_LINE = re.compile(r"(?<![a-z])(?:max(?:imum)?\.?\s*(?:marks?|mks?)|total\s+marks?|full\s+marks?)(?![a-z])",
+                         re.I)
+EXAM_HEADER_CHARS = 6000   # covers two pages of printed exam instructions before the paper's own header
 _STUDY_YEAR_NUMBERS = {
     "1st": 1, "first": 1,
     "2nd": 2, "second": 2,
@@ -144,6 +157,19 @@ def extract_doc_type(folder_path: str, file_name: str, text: str = "") -> Option
             if re.search(rf"(?<![a-z0-9]){pattern}(?![a-z0-9])", hay):
                 return dtype
     return None
+
+
+def looks_like_exam_paper(text: str) -> bool:
+    """True when the start of the document carries a printed exam header: an examination word and a marks line
+    ("End Semester Examination ... Max. Marks: 20"). Only used when names and headings give no document type."""
+    head = (text or "")[:EXAM_HEADER_CHARS]
+    return bool(_EXAM_WORD.search(head) and _MARKS_LINE.search(head))
+
+
+def strip_folder_ordinal(name: str) -> str:
+    """'01 Digital Communication' -> 'Digital Communication'; names without an ordering prefix are unchanged."""
+    stripped = _ORDINAL_PREFIX.sub("", name, count=1).strip()
+    return stripped or name.strip()
 
 
 def _known_subject(text: str) -> Optional[str]:
@@ -208,7 +234,7 @@ def extract_subject(
     for i, seg in enumerate(segments):
         if _SEM.search(seg):
             for candidate in segments[i + 1:]:
-                nxt = candidate.strip()
+                nxt = strip_folder_ordinal(candidate)
                 if (
                     not nxt
                     or nxt.lower() in GENERIC_SEGMENTS
@@ -243,7 +269,8 @@ def extract_metadata(
         "study_year": extract_study_year(*segments, stem, *headings),
         "unit": _topic_number(_UNIT, *topic_texts),
         "chapter": _topic_number(_CHAPTER, *topic_texts),
-        "doc_type": extract_doc_type(folder_path, file_name, metadata_text),
+        "doc_type": extract_doc_type(folder_path, file_name, metadata_text)
+        or ("pyq" if looks_like_exam_paper(text) else None),
     }
 
 

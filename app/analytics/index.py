@@ -114,6 +114,19 @@ class Index:
         self.built_at = time.time()
         self.build_seconds = 0.0
         self.fingerprint = ""
+        self._pages: Optional[dict] = None
+
+    def papers_at(self, file_id: str, page: Optional[int]) -> list["Paper"]:
+        """Reconstructed papers that use this page of this file (several on a compilation page that ends one
+        paper and starts the next). The map is built on first use; building it twice is harmless."""
+        if self._pages is None:
+            pages: dict = defaultdict(list)
+            for paper in self.papers.values():
+                for source in paper.sources:
+                    for pg in source["pages"]:
+                        pages[(source["file_id"], pg)].append(paper)
+            self._pages = dict(pages)
+        return self._pages.get((file_id, page), [])
 
     def citation(self, q: Question) -> dict:
         return _citation(q, self.papers[q.paper_id])
@@ -623,6 +636,15 @@ class AnalyticsCache:
     def invalidate(self):
         with self._lock:
             self._generation += 1
+
+    def peek(self) -> Optional[Index]:
+        """The current index if it is up to date, else None. Never waits, builds or touches MongoDB, so a
+        search can use it opportunistically (an index built before the latest approval change is not
+        returned)."""
+        with self._lock:
+            if self._index is not None and self._built_generation == self._generation:
+                return self._index
+        return None
 
     def status(self) -> dict:
         with self._lock:

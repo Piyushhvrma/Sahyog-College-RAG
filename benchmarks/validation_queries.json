@@ -1,0 +1,236 @@
+{
+ "description": "Live validation queries, kept out of the floor calibration. kind: out (not in the corpus), in (evidence regex must be delivered), borderline. Results are in benchmarks/README.md.",
+ "queries": [
+  {
+   "id": "H1",
+   "kind": "out",
+   "query": "Explain the light-dependent reactions of photosynthesis",
+   "absent": "photosynth|chlorophyll",
+   "set": "set 1 (before SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "H2",
+   "kind": "out",
+   "query": "What is a Merkle tree and why do blockchains use it?",
+   "absent": "merkle|blockchain",
+   "set": "set 1 (before SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "H3",
+   "kind": "out",
+   "query": "What were the main causes of the French Revolution?",
+   "absent": "french revolution",
+   "set": "set 1 (before SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "H4",
+   "kind": "out",
+   "query": "What is the capital gains tax rate on shares in India?",
+   "absent": "capital gains",
+   "set": "set 1 (before SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "H5",
+   "kind": "out",
+   "query": "Explain the Black-Scholes option pricing model",
+   "absent": "black.?scholes|option pricing",
+   "set": "set 1 (before SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "H6",
+   "kind": "borderline",
+   "query": "How do mRNA vaccines trigger an immune response?",
+   "absent": "vaccin|mrna",
+   "set": "set 1 (before SEMANTIC_MIN_MARGIN)",
+   "note": "corpus has mRNA biology and a vaccine cold-chain question, nothing on immunity"
+  },
+  {
+   "id": "H7",
+   "kind": "out",
+   "query": "How does the useEffect hook work in React?",
+   "absent": "useeffect|react hook",
+   "set": "set 1 (before SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "H8",
+   "kind": "out",
+   "query": "What is the hostel curfew time at NIT Raipur?",
+   "absent": "curfew",
+   "set": "set 1 (before SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "H9",
+   "kind": "in",
+   "query": "Explain CRISPR-Cas9 gene editing",
+   "absent": "crispr|gene editing",
+   "set": "set 1 (before SEMANTIC_MIN_MARGIN)",
+   "evidence": "crispr",
+   "note": "absence check found a CRISPR-Cas question; scored as in-corpus"
+  },
+  {
+   "id": "H10",
+   "kind": "out",
+   "query": "How does the BGP protocol select routes between autonomous systems?",
+   "absent": "\\bBGP\\b|border gateway|autonomous system",
+   "set": "set 1 (before SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "P1",
+   "kind": "in",
+   "query": "Why does a moving clock appear to tick more slowly to a stationary observer?",
+   "evidence": "time dilation",
+   "set": "set 1 (before SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "P2",
+   "kind": "in",
+   "query": "ways to stop processes from getting permanently stuck waiting for each other's resources",
+   "evidence": "deadlock",
+   "set": "set 1 (before SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "P3",
+   "kind": "in",
+   "query": "How do you find the shortest distance from one node to all other nodes of a weighted graph?",
+   "evidence": "dijkstra",
+   "set": "set 1 (before SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "P4",
+   "kind": "in",
+   "query": "What happens to a ferromagnet when it is heated above a critical temperature?",
+   "evidence": "curie",
+   "set": "set 1 (before SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "P5",
+   "kind": "in",
+   "query": "How can extra check bits be used to detect and correct a single-bit error?",
+   "evidence": "hamming",
+   "set": "set 1 (before SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "P6",
+   "kind": "in",
+   "query": "Describe how ore particles are separated by making them stick to air bubbles",
+   "evidence": "flotation|floatation",
+   "set": "set 1 (before SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "F1",
+   "kind": "out",
+   "query": "What is the M.Tech fee structure at NIT Raipur?",
+   "absent": "fee structure|tuition fee",
+   "set": "set 2 (after SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "F2",
+   "kind": "out",
+   "query": "Who is the current director of NIT Raipur?",
+   "absent": "\\bdirector of\\b",
+   "set": "set 2 (after SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "F3",
+   "kind": "out",
+   "query": "What time does the NIT Raipur central library open on Sundays?",
+   "absent": "library",
+   "set": "set 2 (after SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "F4",
+   "kind": "out",
+   "query": "How do I apply for a hostel room change at NIT Raipur?",
+   "absent": "hostel",
+   "set": "set 2 (after SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "F5",
+   "kind": "out",
+   "query": "Explain castling rules in chess",
+   "absent": "castling|\\bchess\\b",
+   "set": "set 2 (after SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "F6",
+   "kind": "in",
+   "query": "What is a qubit and how does superposition enable quantum computing?",
+   "absent": "qubit|quantum comput",
+   "set": "set 2 (after SEMANTIC_MIN_MARGIN)",
+   "evidence": "qubit",
+   "note": "presence check found a two-qubit circuit question; scored as in-corpus"
+  },
+  {
+   "id": "F7",
+   "kind": "borderline",
+   "query": "Explain the difference between stocks and mutual funds",
+   "absent": "mutual fund",
+   "set": "set 2 (after SEMANTIC_MIN_MARGIN)",
+   "note": "an ML question contains a stocks/mutual funds/bonds table"
+  },
+  {
+   "id": "F8",
+   "kind": "out",
+   "query": "What is the placement record of NIT Raipur computer science students?",
+   "absent": "placement",
+   "set": "set 2 (after SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "F9",
+   "kind": "out",
+   "query": "Describe the life cycle of a butterfly",
+   "absent": "butterfl|caterpillar|metamorphosis",
+   "set": "set 2 (after SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "F10",
+   "kind": "out",
+   "query": "How does Kafka guarantee message ordering within a partition?",
+   "absent": "kafka",
+   "set": "set 2 (after SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "G1",
+   "kind": "in",
+   "query": "Why is methane dangerous in underground coal mines?",
+   "evidence": "methane",
+   "set": "set 2 (after SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "G2",
+   "kind": "in",
+   "query": "NIT Raipur question on how a wire rope is spliced",
+   "evidence": "splic",
+   "set": "set 2 (after SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "G3",
+   "kind": "in",
+   "query": "How does a transistor amplify a weak signal in a common emitter circuit?",
+   "evidence": "common.?emitter",
+   "set": "set 2 (after SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "G4",
+   "kind": "in",
+   "query": "steps to convert a regular expression into a finite automaton",
+   "evidence": "regular expression",
+   "set": "set 2 (after SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "G5",
+   "kind": "in",
+   "query": "how is the stiffness of a material related to stress and strain in the elastic region",
+   "evidence": "young.?s modulus|modulus of elasticity",
+   "set": "set 2 (after SEMANTIC_MIN_MARGIN)"
+  },
+  {
+   "id": "G6",
+   "kind": "in",
+   "query": "Find which page frames get replaced using least recently used policy",
+   "evidence": "\\bLRU\\b|least recently used",
+   "set": "set 2 (after SEMANTIC_MIN_MARGIN)",
+   "note": "no 'LRU' text, but hybrid returned a page-reference-string (page replacement) question; reclassified after inspection"
+  }
+ ]
+}

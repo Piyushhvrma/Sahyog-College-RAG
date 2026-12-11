@@ -37,11 +37,39 @@ class Settings(BaseSettings):
 
     tesseract_cmd: str = ""
     ocr_enabled: bool = True
+    # Resource limits for untrusted files (the largest indexed PDF has 60 pages, all OCR).
+    max_pdf_pages: int = Field(default=500, ge=1, le=10000)      # larger PDFs fail with an extraction error
+    max_ocr_pages: int = Field(default=200, ge=0, le=10000)      # OCR stops after this many pages per file
+    ocr_max_pixels: int = Field(default=25_000_000, ge=1_000_000, le=200_000_000)  # per rendered page/image
 
     chunk_target_tokens: int = Field(default=800, ge=100, le=4000)
     chunk_overlap_tokens: int = Field(default=100, ge=0)
+    # Cap for one chunk: a whole question with its sub-parts may exceed the target up to this size. The effective
+    # cap is max(CHUNK_MAX_TOKENS, CHUNK_TARGET_TOKENS), so it only matters when the target is lower. With
+    # target 400 / overlap 50, chunks stay below ~1,700 characters (the portal sends at most 1,800 per passage).
+    chunk_max_tokens: int = Field(default=425, ge=100, le=4000)
 
     search_top_k: int = Field(default=5, ge=1, le=10)
+    # Query-time passage shaping (no re-ingestion needed). A stored chunk longer than passage_max_chars is
+    # returned as its most query-relevant verbatim excerpt, so the portal's 1,800-character cut never hides
+    # the matching question. Paper labels add the subject/exam/session printed in the paper's own header.
+    passage_max_chars: int = Field(default=1650, ge=400, le=8000)
+    passage_paper_labels: bool = True
+    # Results whose text overlaps an earlier result this much (word-trigram Jaccard) are copies of the same
+    # page in another compilation and are skipped.
+    near_duplicate_threshold: float = Field(default=0.6, ge=0.3, le=1.0)
+    rrf_keyword_weight: float = Field(default=1.0, ge=0.0, le=5.0)
+    rrf_vector_weight: float = Field(default=1.0, ge=0.0, le=5.0)
+    # Abstention floors (Atlas vectorSearchScore for cosine, (1 + cos) / 2), applied only when the vector leg ran.
+    # Vector-only results below VECTOR_MIN_SCORE and relaxed-keyword results below RELAXED_MIN_SCORE are dropped, so a
+    # topic the corpus lacks gets no sources instead of its nearest neighbours. Calibrated for gemini-embedding-2 at
+    # 768 dimensions: out-of-corpus questions scored at most 0.819 (vector) and 0.807 (relaxed keyword hits).
+    vector_min_score: float = Field(default=0.82, ge=0.0, le=1.0)
+    relaxed_min_score: float = Field(default=0.81, ge=0.0, le=1.0)
+    # A purely semantic answer (no keyword evidence) also needs its best chunk to stand out: top-1 minus the rank-20
+    # vector score >= SEMANTIC_MIN_MARGIN. Answerable paraphrases measured >= 0.022; flat out-of-corpus profiles <= 0.012.
+    semantic_min_margin: float = Field(default=0.015, ge=0.0, le=0.2)
+    query_embedding_cache_size: int = Field(default=256, ge=0, le=5000)
     rag_text_search_index_name: str = "rag_text_index"
     vector_search_enabled: bool = True
     link_visible: bool = False

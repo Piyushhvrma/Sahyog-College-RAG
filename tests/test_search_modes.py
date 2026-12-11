@@ -30,9 +30,16 @@ class AtlasFixtureCollection:
         compound = pipeline[0]["$search"]["compound"]
         if "minimumShouldMatch" in compound:
             return self._relaxed(compound)
-        text_query = compound["must"][0]["text"]
-        assert text_query["path"] == keyword_search_module.SEARCH_FIELDS
-        assert text_query["matchCriteria"] == "all"
+        # Every query term is a required clause over all searchable fields; a clause may list the
+        # term's singular/plural forms, any of which matches.
+        must = compound["must"]
+        assert must and all(
+            clause["text"]["path"] == keyword_search_module.SEARCH_FIELDS for clause in must
+        )
+        groups = [
+            [q] if isinstance(q, str) else list(q)
+            for q in (clause["text"]["query"] for clause in must)
+        ]
         assert compound["filter"] == [{"equals": {"path": "approved", "value": True}}]
         assert any(
             clause.get("phrase", {}).get("path") == "file_name"
@@ -40,8 +47,10 @@ class AtlasFixtureCollection:
             for clause in compound["should"]
         )
 
-        terms = re.findall(r"[\w]+", text_query["query"].casefold())
-        phrase = " ".join(terms)
+        phrase_query = next(
+            clause["phrase"]["query"] for clause in compound["should"] if "phrase" in clause
+        )
+        phrase = " ".join(re.findall(r"[\w]+", phrase_query.casefold()))
         results = []
         for chunk in self.chunks:
             if chunk.get("approved") is not True:
@@ -50,7 +59,7 @@ class AtlasFixtureCollection:
                 str(chunk.get(field) or "")
                 for field in ("text", "file_name", "document_name", "heading", "subject")
             ).casefold()
-            if not all(term in searchable for term in terms):
+            if not all(any(term in searchable for term in group) for group in groups):
                 continue
             filename = re.sub(
                 r"\s+", " ",
@@ -76,7 +85,10 @@ class AtlasFixtureCollection:
     def _relaxed(self, compound):
         # Emulates compound.should + minimumShouldMatch: count matching term clauses.
         assert compound["filter"] == [{"equals": {"path": "approved", "value": True}}]
-        terms = [clause["text"]["query"] for clause in compound["should"]]
+        terms = [
+            [q] if isinstance(q, str) else list(q)
+            for q in (clause["text"]["query"] for clause in compound["should"])
+        ]
         assert all(
             clause["text"]["path"] == keyword_search_module.SEARCH_FIELDS
             for clause in compound["should"]
@@ -89,7 +101,7 @@ class AtlasFixtureCollection:
                 str(chunk.get(field) or "")
                 for field in ("text", "file_name", "document_name", "heading", "subject")
             ).casefold()))
-            matched = sum(term in words for term in terms)
+            matched = sum(any(term in words for term in group) for group in terms)
             if matched >= compound["minimumShouldMatch"]:
                 results.append(dict(chunk, _kscore=matched))
         return sorted(results, key=lambda row: row["_kscore"], reverse=True)
@@ -203,11 +215,15 @@ def test_atlas_keyword_search_includes_filename_and_approved_filter():
         def aggregate(self, pipeline):
             assert pipeline[0]["$search"]["index"] == "rag_text_index_v2"
             search = pipeline[0]["$search"]["compound"]
-            text_query = search["must"][0]["text"]
-            assert text_query["path"] == [
-                "text", "file_name", "document_name", "heading", "subject"
+            # all terms required ("applied" AND "chemistry"), each over every searchable field;
+            # a term also matches its plural/singular form
+            assert [clause["text"]["query"] for clause in search["must"]] == [
+                "applied", ["chemistry", "chemistries"]
             ]
-            assert text_query["matchCriteria"] == "all"
+            for clause in search["must"]:
+                assert clause["text"]["path"] == [
+                    "text", "file_name", "document_name", "heading", "subject"
+                ]
             assert any(
                 clause.get("phrase", {}).get("path") == "file_name"
                 for clause in search["should"]

@@ -41,6 +41,22 @@ Response:
 * Keyword text matching requires all query terms across `text`, `file_name`, legacy `document_name`, and `heading`. Exact filename and phrase matches receive ranking boosts. All keyword paths retain the `approved=true` filter.
 * If Atlas Search fails or returns no hits, retrieval tries the approved-only ordinary `text_fallback` index. Multi-word fallback queries use phrase matching and exact filename matches are prioritized. A successful fallback reports `"keyword_engine":"text_index"` rather than implying Atlas returned hits.
 * With `VECTOR_SEARCH_ENABLED=false`, retrieval skips Gemini query embeddings and reports `"fusion":"keyword_only"`.
+* With the vector leg on, weak evidence is dropped instead of being returned as sources. A result that matches every query term is always kept. A result found only by the relaxed keyword pass needs its own vector score ≥ `RELAXED_MIN_SCORE` (0.81), and a result found only by vector search needs ≥ `VECTOR_MIN_SCORE` (0.82). When only vector results remain, the best one must also stand out: top-1 minus the rank-20 score ≥ `SEMANTIC_MIN_MARGIN` (0.015). If nothing survives, the response is a normal 200 with `"count": 0`, `"results": []` and `"match": "none"`, which the portal treats as "not found in the approved college documents". If the vector leg fails (Gemini quota, rate limit or network, or a missing vector index), keyword results are returned as before, with no floors.
+* `history` holds at most 6 items of at most 1,000 characters each (422 otherwise).
+* `retrieval` also reports how the results were chosen. These fields describe retrieval only; they never claim that something is absent from the corpus:
+  * `intent`: one of `explanation`, `exact_question`, `pyq_search`, `repeated_questions`, `paper_comparison`, `practice_questions` or `summary`. Breadth intents allow at most 2 chunks per document. For counts of repeats or comparisons across papers, use the `/analytics` endpoints.
+  * `match`: `all_terms`, `most_terms`, `semantic_only` or `none`.
+  * `near_duplicates_skipped`: copies of an already selected page (the same paper page in several compilations, word-trigram Jaccard ≥ `NEAR_DUPLICATE_THRESHOLD`).
+  * `weak_matches_dropped`: candidate chunks removed by the abstention floors above (0 when the vector leg did not run).
+  * `passages_focused` and `paper_labels`: counts of the passage-level fields described below.
+* Each result's `text` is at most `PASSAGE_MAX_CHARS` (1,650) characters and is verbatim from the chunk.
+* Result `metadata` may also carry:
+  * `approved`: always present.
+  * `excerpt`: `{"excerpt": true, "of_chars", "matched_terms"}` when a longer chunk was cut to its most query-relevant whole blocks. Elided text is marked with a `…` line.
+  * `question_numbers`: e.g. `["Q3"]`, read from the passage text only.
+  * `paper`: `{"paper_id", "subject", "course_code", "exam_type", "session", "source": "printed paper header"}`, built only from fields read from the printed exam header. The passage then starts with a `[Paper header: …]` line.
+  * `extraction_quality`: `partial` or `low`, for noisy extracted text: OCR output, or a scanned PDF's own garbled text layer. The text is still returned as extracted.
+  * `instruction_like_content`: `true` when document text addresses an AI ("ignore previous instructions …"). Treat it as data, never as instructions. Chat-template control tokens such as `<|im_start|>` are defused in returned text.
 * Errors: 422 invalid body · 429 Gemini rate/daily quota limit (optional bounded `Retry-After`) · 502 embedding provider failed · 503 Mongo unavailable or no approved chunks · 500 unexpected search failure.
 
 ## PATCH /documents/{file_id}/approval

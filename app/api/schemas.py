@@ -1,6 +1,6 @@
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 
 class SearchRequest(BaseModel):
@@ -11,8 +11,10 @@ class SearchRequest(BaseModel):
     subject: Optional[str] = Field(default=None, max_length=100)
     academic_year: Optional[str] = Field(default=None, max_length=20)
     doc_type: Optional[str] = Field(default=None, max_length=50)
-    history: list[str] = Field(default_factory=list, max_length=6,
-                               description="Recent user messages, used only to rewrite follow-up queries")
+    # Each item is capped too (the portal sends at most 300 characters per message).
+    history: list[Annotated[str, StringConstraints(max_length=1000)]] = Field(
+        default_factory=list, max_length=6,
+        description="Recent user messages, used only to rewrite follow-up queries")
 
 
 class SourceChunk(BaseModel):

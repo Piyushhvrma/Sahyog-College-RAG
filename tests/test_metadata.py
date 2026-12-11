@@ -88,3 +88,56 @@ def test_multi_word_doc_type_keywords_match():
     assert extract_metadata("", "Week 3 problem set.pdf")["doc_type"] == "assignment"
     # Word boundaries still apply to multi-word keywords.
     assert extract_metadata("", "weekend semester plan.pdf")["doc_type"] is None
+
+
+# --- metadata corrections (2026-12-12 review) -------------------------------------------------------------
+from app.ingestion.metadata import extract_doc_type, looks_like_exam_paper, strip_folder_ordinal  # noqa: E402
+
+CBCS_PAPER = ("NATIONAL INSTITUTE OF TECHNOLOGY RAIPUR\nB. TECH. (VI SEMESTER), END SEMESTER DIGITAL EXAM, SPRING 2022\n"
+              "BRANCH: MINING ENGINEERING (CBCS SCHEME)\nSubject: Advanced Coal Mine Planning - MI106201(MI)\n"
+              "Max. Marks: 20\nExplain the contents of a Detail Project Report of an underground coal mine. [4]")
+
+
+def test_cbcs_scheme_header_is_not_a_syllabus():
+    m = extract_metadata("3RD YEAR/6TH SEMESTER/MINING ENGINEERING/6th sem question ppr",
+                         "Advanced Coal Mine Planning (Spring 2022).pdf", CBCS_PAPER)
+    assert m["doc_type"] == "pyq"
+    assert extract_doc_type("Older Materials/3rd/MIning/Question Papers", "Geology-I CBCS Scheme.pdf") is None
+
+
+def test_genuine_syllabus_documents_stay_syllabus():
+    assert extract_doc_type("CSE/Sem 5", "Syllabus 2023.pdf") == "syllabus"
+    assert extract_doc_type("", "B.Tech Scheme of Studies.pdf") == "syllabus"
+    assert extract_doc_type("", "x.pdf", "Teaching Scheme and Credits") == "syllabus"
+    syllabus_text = "SYLLABUS\nUnit I: Linked lists\nText Books: ...\nMax. Marks: 100 (End Semester Examination)"
+    assert extract_metadata("CSE/Syllabus", "cse.pdf", syllabus_text)["doc_type"] == "syllabus"
+
+
+def test_exam_paper_detected_from_printed_header_only_with_both_signals():
+    assert looks_like_exam_paper("End Semester (Digital) Examination Spring 2022\nMax. Mks: 20\nQ.1 ...")
+    assert looks_like_exam_paper("B. Tech First Semester\nMaximum marks: 15\nFirst MCQ Exam\nQ.1 ...")
+    assert looks_like_exam_paper("Mid:Semester-Examination\nMax. Marks: 30")
+    assert not looks_like_exam_paper("Examination schedule for all branches will be announced soon.")
+    assert not looks_like_exam_paper("Unit I: marks distribution of internal assessment")
+    assert not looks_like_exam_paper("x " * 4000 + "End Semester Examination Max. Marks: 20")   # beyond the header
+    # a document type from the folder or file name always wins over the header rule
+    assert extract_metadata("CSE/Sem 5/Notes", "unit1.pdf", "End Semester Examination\nMax. Marks: 20")[
+        "doc_type"] == "notes"
+    assert extract_metadata("", "random.pdf", "Linked lists and stacks without any header")["doc_type"] is None
+
+
+def test_folder_ordinal_prefix_removed_from_subject_but_meaningful_numbers_kept():
+    m = extract_metadata("3RD YEAR/5TH SEMESTER/ELECTRONICS AND COMMUNICATION ENGINEERING/01 Digital Communication",
+                         "ECE5.pdf")
+    assert m["subject"] == "Digital Communication"
+    assert extract_metadata("4TH YEAR/7TH SEMESTER/ECE/sem7/04 Real Time Embedded Systems", "RTES.pdf")[
+        "subject"] == "Real Time Embedded Systems"
+    assert extract_metadata("3RD YEAR/6TH SEMESTER/ECE/03 MICROWAVE ENGG", "x.pdf")["subject"] == "MICROWAVE ENGG"
+    for name, expected in [("01 Digital Communication", "Digital Communication"), ("2. Physics", "Physics"),
+                           ("3) Maths", "Maths"), ("05_Operating system", "Operating system"),
+                           ("3D Printing", "3D Printing"), ("5G Networks", "5G Networks"),
+                           ("8085 Microprocessor", "8085 Microprocessor"), ("2 Stroke Engines", "2 Stroke Engines"),
+                           ("Mathematics 2", "Mathematics 2"), ("Physics 1", "Physics 1"), ("01", "01")]:
+        assert strip_folder_ordinal(name) == expected, name
+    # an ordinal-prefixed generic folder is still skipped as a subject
+    assert extract_metadata("CSE/Semester 5/01 PYQ/Operating Systems", "x.pdf")["subject"] == "Operating Systems"

@@ -19,12 +19,13 @@ EXT_KIND = {".pdf": "pdf", ".docx": "docx", ".pptx": "pptx", ".txt": "txt", ".cs
 
 def _dump(s, file_id, name, folder, kind, path):
     pages = clean_pages(load_document(path, kind, s))
-    chunks = chunk_pages(pages, s.chunk_target_tokens, s.chunk_overlap_tokens)
+    chunks = chunk_pages(pages, s.chunk_target_tokens, s.chunk_overlap_tokens, s.chunk_max_tokens)
     out = {"file_id": file_id, "file_name": name, "folder_path": folder, "kind": kind,
            "metadata": extract_metadata(folder, name), "pages": len(pages),
            "ocr_pages": sum(p.ocr for p in pages),
            "chunks": [{"chunk_index": c.chunk_index, "page_number": c.page_number,
-                       "heading": c.heading, "text": c.text} for c in chunks]}
+                       "heading": c.heading, "question_numbers": c.question_numbers,
+                       "block_kinds": c.block_kinds, "ocr": c.ocr, "text": c.text} for c in chunks]}
     (s.extracted_dir / f"{file_id}.json").write_text(json.dumps(out, ensure_ascii=False, indent=2),
                                                      encoding="utf-8")
     return out

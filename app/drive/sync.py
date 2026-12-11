@@ -26,7 +26,8 @@ from app.config.settings import Settings, get_settings
 from app.drive.client import DriveClient, EXPORT_MAP
 from app.drive.folder_scanner import DriveFile, scan_folder
 from app.embeddings.gemini_embedder import GeminiEmbedder
-from app.ingestion.chunker import chunk_pages
+from app.analytics.display import extraction_quality
+from app.ingestion.chunker import CHUNKER_VERSION, chunk_pages
 from app.ingestion.cleaner import clean_pages
 from app.ingestion.loader import ExtractionError, load_document
 from app.ingestion.metadata import content_hash, extract_metadata
@@ -131,7 +132,8 @@ def process_file(f: DriveFile, client: DriveClient, db: Database, embedder: Gemi
         db[CHUNKS].delete_many({"document_id": f.file_id})
         return "duplicate", 0
 
-    chunks = chunk_pages(pages, settings.chunk_target_tokens, settings.chunk_overlap_tokens)
+    chunks = chunk_pages(pages, settings.chunk_target_tokens, settings.chunk_overlap_tokens,
+                         settings.chunk_max_tokens)
     if not chunks:
         raise ExtractionError("Document produced no chunks")
     vectors = embedder.embed_documents([c.text for c in chunks], [f.name] * len(chunks))
@@ -148,6 +150,11 @@ def process_file(f: DriveFile, client: DriveClient, db: Database, embedder: Gemi
             "document_id": f.file_id, "file_id": f.file_id, "file_name": f.name,
             "chunk_index": c.chunk_index, "page_number": c.page_number, "heading": c.heading,
             "section_label": c.label, "text": c.text, "content_hash": content_hash(c.text),
+            "question_numbers": c.question_numbers, "block_kinds": c.block_kinds,
+            "chunker_version": CHUNKER_VERSION, "ocr": c.ocr,
+            # Measured for every chunk: scanned PDFs often carry a poor embedded text layer, so a page read
+            # without OCR can be just as garbled as an OCR page.
+            "extraction_quality": extraction_quality(c.text),
             "folder_path": f.folder_path, "source_url": f.web_link,
             "branch": meta["branch"], "semester": meta["semester"], "subject": meta["subject"],
             "subject_code": meta["subject_code"], "academic_year": meta["academic_year"],

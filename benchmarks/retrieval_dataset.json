@@ -1,0 +1,587 @@
+{
+ "version": 2,
+ "description": "Retrieval benchmark for the approved Sahyog PYQ corpus. Relevance is page-level: a (document, page) is relevant when its text matches the query's `evidence` pattern (case-insensitive, whitespace-flattened) and not its `exclude` pattern, or, for `papers` queries, when the page belongs to a reconstructed paper with the given subject/exam type. Patterns were written for the topic, not the query wording, and every resolved gold page list was reviewed by hand (see gold_review in the results). Unanswerable queries have no relevant page. Version 2 (2026-12-12) adds 35 queries: 18 on the 10 papers approved on 2026-12-12 (exact, reworded, concept, subject), cross-document, comparison and repeated-question searches, and 8 more out-of-corpus questions; every evidence pattern was checked against the approved text.",
+ "queries": [
+  {
+   "id": "E1",
+   "category": "exact_question",
+   "query": "Find the nth node from the end of a singly linked list in one scan with time complexity O(n)",
+   "evidence": "nth node from the end"
+  },
+  {
+   "id": "E2",
+   "category": "exact_question",
+   "query": "Explain tower of Hanoi problem and also explain how you solve it recursively",
+   "evidence": "tower of hanoi"
+  },
+  {
+   "id": "E3",
+   "category": "exact_question",
+   "query": "What is the purpose of Maximum likelihood classification in satellite image analysis?",
+   "evidence": "maximum likelihood classification"
+  },
+  {
+   "id": "E4",
+   "category": "exact_question",
+   "query": "Differentiate between friend function and friend class",
+   "evidence": "friend function and friend class"
+  },
+  {
+   "id": "E5",
+   "category": "exact_question",
+   "query": "Write a recursive program to find sum of first N natural numbers",
+   "evidence": "recursive program to find (the )?sum of first n"
+  },
+  {
+   "id": "E6",
+   "category": "exact_question",
+   "query": "Map $73,000 using min-max normalization",
+   "evidence": "min.?max normali[sz]ation"
+  },
+  {
+   "id": "E7",
+   "category": "exact_question",
+   "query": "How do friend functions affect the principle of encapsulation in object-oriented programming? Is friendship transitive?",
+   "evidence": "friend functions affect the principle of encapsulation"
+  },
+  {
+   "id": "E8",
+   "category": "exact_question",
+   "query": "What are the various types of radiometric corrections?",
+   "evidence": "radiometric correction"
+  },
+  {
+   "id": "C1",
+   "category": "concept",
+   "query": "What is a friend function?",
+   "evidence": "friend function"
+  },
+  {
+   "id": "C2",
+   "category": "concept",
+   "query": "Explain inheritance with an example",
+   "evidence": "inherit"
+  },
+  {
+   "id": "C3",
+   "category": "concept",
+   "query": "Explain the difference between stack and queue",
+   "evidence": "stack.{0,60}queue|queue.{0,60}stack"
+  },
+  {
+   "id": "C4",
+   "category": "concept",
+   "query": "What is Huffman coding?",
+   "evidence": "huffman"
+  },
+  {
+   "id": "C5",
+   "category": "concept",
+   "query": "Explain Bresenham's line drawing algorithm",
+   "evidence": "bresenham"
+  },
+  {
+   "id": "C6",
+   "category": "concept",
+   "query": "What is histogram equalization?",
+   "evidence": "histogram equali"
+  },
+  {
+   "id": "C7",
+   "category": "concept",
+   "query": "State and explain Thevenin's theorem",
+   "evidence": "thevenin"
+  },
+  {
+   "id": "C8",
+   "category": "concept",
+   "query": "What is the Compton effect?",
+   "evidence": "compton"
+  },
+  {
+   "id": "C9",
+   "category": "concept",
+   "query": "What is a virtual function in C++?",
+   "evidence": "virtual function"
+  },
+  {
+   "id": "C10",
+   "category": "concept",
+   "query": "Explain Dijkstra's shortest path algorithm",
+   "evidence": "dijkstra"
+  },
+  {
+   "id": "C11",
+   "category": "concept",
+   "query": "What is a copy constructor?",
+   "evidence": "copy constructor"
+  },
+  {
+   "id": "C12",
+   "category": "concept",
+   "query": "Explain the Orsat apparatus",
+   "evidence": "orsat"
+  },
+  {
+   "id": "C13",
+   "category": "concept",
+   "query": "What causes ozone layer depletion?",
+   "evidence": "ozone"
+  },
+  {
+   "id": "C14",
+   "category": "concept",
+   "query": "friend function kya hota hai example ke saath batao",
+   "evidence": "friend function",
+   "notes": "Hinglish"
+  },
+  {
+   "id": "S1",
+   "category": "paraphrase",
+   "query": "non-member function that is allowed to access the private data of a class",
+   "evidence": "friend function"
+  },
+  {
+   "id": "S2",
+   "category": "paraphrase",
+   "query": "puzzle of moving disks between three pegs solved recursively",
+   "evidence": "tower of hanoi"
+  },
+  {
+   "id": "S3",
+   "category": "paraphrase",
+   "query": "compressing data with variable length prefix codes based on symbol frequencies",
+   "evidence": "huffman"
+  },
+  {
+   "id": "S4",
+   "category": "paraphrase",
+   "query": "scattering of X-ray photons by free electrons with a change in wavelength",
+   "evidence": "compton"
+  },
+  {
+   "id": "S5",
+   "category": "paraphrase",
+   "query": "replace a network by an equivalent voltage source in series with a resistance",
+   "evidence": "thevenin"
+  },
+  {
+   "id": "S6",
+   "category": "paraphrase",
+   "query": "self balancing binary search tree that uses rotations",
+   "evidence": "\\bAVL\\b"
+  },
+  {
+   "id": "S7",
+   "category": "paraphrase",
+   "query": "single source minimum cost path in a weighted graph",
+   "evidence": "dijkstra|shortest path"
+  },
+  {
+   "id": "S8",
+   "category": "paraphrase",
+   "query": "oxygen consumed by microorganisms while decomposing organic matter in water",
+   "evidence": "\\bBOD\\b|biochemical oxygen demand"
+  },
+  {
+   "id": "S9",
+   "category": "paraphrase",
+   "query": "ratio of refrigeration effect to work input of a refrigerator",
+   "evidence": "coefficient of performance"
+  },
+  {
+   "id": "S10",
+   "category": "paraphrase",
+   "query": "exchanging a secret key over an insecure public channel",
+   "evidence": "diffie"
+  },
+  {
+   "id": "S11",
+   "category": "paraphrase",
+   "query": "apparatus to measure CO2, O2 and CO in flue gas",
+   "evidence": "orsat"
+  },
+  {
+   "id": "S12",
+   "category": "paraphrase",
+   "query": "line drawing algorithm using only integer increments of the decision parameter",
+   "evidence": "bresenham"
+  },
+  {
+   "id": "T1",
+   "category": "topic_pyqs",
+   "query": "Give me all PYQs related to linked lists",
+   "evidence": "linked ?list"
+  },
+  {
+   "id": "T2",
+   "category": "topic_pyqs",
+   "query": "Find all questions about recursion",
+   "evidence": "recursi(on|ve|vely)",
+   "exclude": "recursive query"
+  },
+  {
+   "id": "T3",
+   "category": "topic_pyqs",
+   "query": "previous year questions on circular queue",
+   "evidence": "circular queue"
+  },
+  {
+   "id": "T4",
+   "category": "topic_pyqs",
+   "query": "Z transform questions",
+   "evidence": "z.?transform"
+  },
+  {
+   "id": "T5",
+   "category": "topic_pyqs",
+   "query": "sparse matrix questions from exams",
+   "evidence": "sparse matri"
+  },
+  {
+   "id": "T6",
+   "category": "topic_pyqs",
+   "query": "Schrodinger wave equation PYQs",
+   "evidence": "schr[oö]e?dinger"
+  },
+  {
+   "id": "T7",
+   "category": "topic_pyqs",
+   "query": "flip flop questions asked in exams",
+   "evidence": "flip.?flop"
+  },
+  {
+   "id": "T8",
+   "category": "topic_pyqs",
+   "query": "decision tree questions in machine learning papers",
+   "evidence": "decision tree"
+  },
+  {
+   "id": "T9",
+   "category": "topic_pyqs",
+   "query": "linked list ke important questions batao",
+   "evidence": "linked ?list",
+   "notes": "Hinglish"
+  },
+  {
+   "id": "SU1",
+   "category": "subject",
+   "query": "Data Structures end semester question paper",
+   "papers": {
+    "subject": "Data Structures",
+    "exam_type": "end"
+   }
+  },
+  {
+   "id": "SU2",
+   "category": "subject",
+   "query": "Environment and Ecology previous year paper",
+   "papers": {
+    "subject": "Environment & Ecology"
+   }
+  },
+  {
+   "id": "SU3",
+   "category": "subject",
+   "query": "Information Theory and Coding PYQ",
+   "papers": {
+    "subject": "Information Theory & Coding"
+   }
+  },
+  {
+   "id": "SU4",
+   "category": "subject",
+   "query": "Refrigeration and Air Conditioning question papers",
+   "papers": {
+    "subject": "Refrigeration & Air Conditioning"
+   }
+  },
+  {
+   "id": "M1",
+   "category": "comparison",
+   "query": "Compare all available Computer Programming mid-semester papers and identify repeated topics",
+   "papers": {
+    "subject": "Computer Programming",
+    "exam_type": "mid"
+   }
+  },
+  {
+   "id": "M2",
+   "category": "comparison",
+   "query": "Which questions on friend functions appeared in multiple exams?",
+   "evidence": "friend function"
+  },
+  {
+   "id": "M3",
+   "category": "comparison",
+   "query": "Compare Data Structures papers and find repeated topics",
+   "papers": {
+    "subject": "Data Structures"
+   }
+  },
+  {
+   "id": "TB1",
+   "category": "table",
+   "query": "Draw the load curve and load duration curve and find maximum demand, units generated per day, average load and load factor",
+   "evidence": "load duration curve"
+  },
+  {
+   "id": "TB2",
+   "category": "table",
+   "query": "feeder supplying three distribution transformers: find the maximum load using the diversity factor",
+   "evidence": "diversity factor"
+  },
+  {
+   "id": "TB3",
+   "category": "table",
+   "query": "incremental cost of two units in a plant and optimal allocation of load between them",
+   "evidence": "incremental cost"
+  },
+  {
+   "id": "O1",
+   "category": "ocr",
+   "query": "Design an isolated footing for a column by working stress method",
+   "evidence": "isolated footing"
+  },
+  {
+   "id": "O2",
+   "category": "ocr",
+   "query": "What is understood by Principal component analysis in satellite image processing?",
+   "evidence": "principal component analysis"
+  },
+  {
+   "id": "U1",
+   "category": "unanswerable",
+   "query": "Explain the Raft consensus algorithm",
+   "evidence": null
+  },
+  {
+   "id": "U2",
+   "category": "unanswerable",
+   "query": "How does Kubernetes schedule pods onto nodes?",
+   "evidence": null
+  },
+  {
+   "id": "U3",
+   "category": "unanswerable",
+   "query": "What is the hostel fee for the 2025 batch?",
+   "evidence": null
+  },
+  {
+   "id": "U4",
+   "category": "unanswerable",
+   "query": "Explain proof of work in blockchain",
+   "evidence": null
+  },
+  {
+   "id": "N1",
+   "category": "new_exact",
+   "query": "Explain the contents of a Detail Project Report of an underground coal mine",
+   "evidence": "detail(?:ed)? project report"
+  },
+  {
+   "id": "N2",
+   "category": "new_reworded",
+   "query": "What information goes into a DPR when planning an underground colliery?",
+   "evidence": "detail(?:ed)? project report"
+  },
+  {
+   "id": "N3",
+   "category": "new_exact",
+   "query": "In Fresnel's biprism experiment, the two coherent sources are obtained by",
+   "evidence": "biprism experiment,? the two coherent sources"
+  },
+  {
+   "id": "N4",
+   "category": "new_reworded",
+   "query": "An astronaut flies to a star four light years away at 0.8c and returns; by how many years is he younger than his twin?",
+   "evidence": "light years away at a speed of 0\\.8 ?c"
+  },
+  {
+   "id": "N5",
+   "category": "new_concept",
+   "query": "percentage of ionic polarizability of water from its refractive index and dielectric constant",
+   "evidence": "ionic polari[sz]ability of water"
+  },
+  {
+   "id": "N6",
+   "category": "new_reworded",
+   "query": "How does a non-reciprocal ferrite device such as an isolator or gyrator work?",
+   "evidence": "gyrator|faraday rotation"
+  },
+  {
+   "id": "N7",
+   "category": "new_exact",
+   "query": "helix travelling wave tube beam current 30 mA beam voltage 3.2 kV gain parameter",
+   "evidence": "helix travell?ing wave tube"
+  },
+  {
+   "id": "N8",
+   "category": "new_concept",
+   "query": "Explain maximum likelihood estimation and the bias-variance dilemma",
+   "evidence": "bias.?variance"
+  },
+  {
+   "id": "N9",
+   "category": "new_reworded",
+   "query": "How is choosing a subset of input features different from projecting them with PCA?",
+   "evidence": "subset selection"
+  },
+  {
+   "id": "N10",
+   "category": "new_reworded",
+   "query": "Is it better to carry phone calls over the Internet or the conventional telephone network?",
+   "evidence": "voice conversation over the internet"
+  },
+  {
+   "id": "N11",
+   "category": "new_concept",
+   "query": "envelope of a multipath flat faded signal modelled as a low pass complex signal",
+   "evidence": "flat faded signal"
+  },
+  {
+   "id": "N12",
+   "category": "new_reworded",
+   "query": "Which kind of fading does a signal experience depending on its symbol period and baseband bandwidth?",
+   "evidence": "type of fading experienced"
+  },
+  {
+   "id": "N13",
+   "category": "new_exact",
+   "query": "Explain the method of Gram Schmidt orthogonalization and show that 4-ary FSK is not a two-dimensional modulation",
+   "evidence": "gram.?schmidt"
+  },
+  {
+   "id": "N14",
+   "category": "new_exact",
+   "query": "A switch is connected to PORTB.4 and 8 LEDs to PORTC of PIC18F; write a program to blink the LEDs",
+   "evidence": "PORTB\\.4"
+  },
+  {
+   "id": "N15",
+   "category": "new_exact",
+   "query": "Find a real root of cos x - 3x + 5 = 0 correct to four decimal places using the method of False Position",
+   "evidence": "false position"
+  },
+  {
+   "id": "N16",
+   "category": "new_subject",
+   "query": "Advanced Coal Mine Planning previous year question paper",
+   "evidence": "advanced coal mine planning"
+  },
+  {
+   "id": "N17",
+   "category": "new_subject",
+   "query": "Physics I MCQ exam questions",
+   "evidence": "mcq exam"
+  },
+  {
+   "id": "N18",
+   "category": "new_subject",
+   "query": "Wireless Communication end semester paper EC106101EC",
+   "evidence": "EC106101EC|wireless communication"
+  },
+  {
+   "id": "X1",
+   "category": "cross_document",
+   "query": "Questions on Newton's rings asked in physics papers",
+   "evidence": "newton.?s rings?"
+  },
+  {
+   "id": "X2",
+   "category": "cross_document",
+   "query": "Compare the OSI reference model with the TCP/IP model",
+   "evidence": "^(?=.*\\bOSI\\b)(?=.*TCP\\s*/\\s*IP)"
+  },
+  {
+   "id": "X3",
+   "category": "new_concept",
+   "query": "Solve the system of linear equations by Gauss elimination",
+   "evidence": "gauss(?:ian)? elimination"
+  },
+  {
+   "id": "X4",
+   "category": "cross_document",
+   "query": "Explain time dilation and length contraction in special relativity",
+   "evidence": "time dilation|length contraction"
+  },
+  {
+   "id": "M4",
+   "category": "comparison",
+   "query": "Difference between connection oriented and connectionless protocols",
+   "evidence": "connection.?less"
+  },
+  {
+   "id": "M5",
+   "category": "comparison",
+   "query": "Compare diamagnetic, paramagnetic and ferromagnetic materials",
+   "evidence": "diamagnetic|paramagnetic|ferromagnetic"
+  },
+  {
+   "id": "R1",
+   "category": "repeated",
+   "query": "Has the Miller indices question been repeated in physics exams?",
+   "evidence": "miller indices"
+  },
+  {
+   "id": "R2",
+   "category": "repeated",
+   "query": "Which papers asked about the Compton effect?",
+   "evidence": "compton"
+  },
+  {
+   "id": "R3",
+   "category": "repeated",
+   "query": "How often is the de Broglie wavelength asked?",
+   "evidence": "de.?broglie"
+  },
+  {
+   "id": "U5",
+   "category": "unanswerable",
+   "query": "Explain the Krebs cycle in cellular respiration",
+   "evidence": null
+  },
+  {
+   "id": "U6",
+   "category": "unanswerable",
+   "query": "What is the LBW rule in cricket?",
+   "evidence": null
+  },
+  {
+   "id": "U7",
+   "category": "unanswerable",
+   "query": "Describe the plot of Shakespeare's Hamlet",
+   "evidence": null
+  },
+  {
+   "id": "U8",
+   "category": "unanswerable",
+   "query": "How do I bake sourdough bread at home?",
+   "evidence": null
+  },
+  {
+   "id": "U9",
+   "category": "unanswerable",
+   "query": "Explain Docker container networking and overlay networks",
+   "evidence": null
+  },
+  {
+   "id": "U10",
+   "category": "unanswerable",
+   "query": "What is the GDP growth rate of India in 2024?",
+   "evidence": null
+  },
+  {
+   "id": "U11",
+   "category": "unanswerable",
+   "query": "Explain the self-attention mechanism of transformer language models",
+   "evidence": null
+  },
+  {
+   "id": "U12",
+   "category": "unanswerable",
+   "query": "What are the side effects of paracetamol?",
+   "evidence": null
+  }
+ ]
+}

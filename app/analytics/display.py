@@ -116,6 +116,24 @@ def present(text: str) -> dict:
     return {"display_text": display, "ocr_quality": quality, "trimmed": cut is not None}
 
 
+# Thresholds measured on the indexed corpus (2,205 chunks): the median OCR chunk scores 0.07 and the
+# median digital chunk 0.02; 0.15 is the 90th percentile of OCR chunks and 0.25 the 97th.
+PARTIAL_NOISE = 0.15
+LOW_NOISE = 0.25
+
+
+def noise_ratio(text: str) -> float:
+    """Share of scored tokens that look like OCR noise (0.0 when there is nothing to score)."""
+    flags = [f for f in _noise_flags((text or "").split()) if f is not None]
+    return sum(flags) / len(flags) if flags else 0.0
+
+
+def extraction_quality(text: str) -> str:
+    """"good", "partial" or "low" for a whole extracted passage (a flag, never a correction)."""
+    ratio = noise_ratio(text)
+    return "low" if ratio >= LOW_NOISE else "partial" if ratio >= PARTIAL_NOISE else "good"
+
+
 def with_display(item: dict, key: str = "text") -> dict:
     """Return a copy of a result dict with display fields for its `key` text; the original text is kept."""
     shown = present(item.get(key) or "")

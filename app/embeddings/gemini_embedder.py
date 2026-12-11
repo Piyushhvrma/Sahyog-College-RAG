@@ -8,7 +8,9 @@ gemini-embedding-2 does NOT accept `task_type`; the task is written into the pro
 """
 import logging
 import math
+import threading
 import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import json
@@ -102,6 +104,11 @@ class GeminiEmbedder:
         self._last_call = 0.0
         # Request accounting so callers can report real Gemini usage (incl. any fallback cost).
         self.stats = {"requests": 0, "inputs_embedded": 0, "fallback_batches": 0, "fallback_requests": 0}
+        # Repeated questions ("what is a friend function") reuse their vector instead of spending one Gemini
+        # request (and one item of the daily quota) per search. Bounded LRU, process memory only.
+        self._query_cache: OrderedDict[str, list[float]] = OrderedDict()
+        self._query_cache_lock = threading.Lock()
+        self.query_cache_hits = 0
 
     # -- plumbing ------------------------------------------------
     @property
@@ -232,7 +239,23 @@ class GeminiEmbedder:
     def embed_query(self, text: str) -> list[float]:
         if not text or not text.strip():
             raise ValueError("Cannot embed empty query")
-        return self._embed_formatted([format_query(text.strip())])[0]
+        key = " ".join(text.split())
+        size = getattr(self.settings, "query_embedding_cache_size", 0)
+        if size:
+            with self._query_cache_lock:
+                cached = self._query_cache.get(key)
+                if cached is not None:
+                    self._query_cache.move_to_end(key)
+                    self.query_cache_hits += 1
+                    return list(cached)
+        vector = self._embed_formatted([format_query(text.strip())])[0]
+        if size:
+            with self._query_cache_lock:
+                self._query_cache[key] = vector
+                self._query_cache.move_to_end(key)
+                while len(self._query_cache) > size:
+                    self._query_cache.popitem(last=False)
+        return list(vector)
 
     def embed_documents(self, texts: list[str], titles: list[Optional[str]] | None = None) -> list[list[float]]:
         if not texts:

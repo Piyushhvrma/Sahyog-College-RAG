@@ -49,10 +49,21 @@ def configure_tesseract(settings: Settings) -> bool:
         return False
 
 
+OCR_DPI = 200
+
+
+def ocr_dpi(width_pt: float, height_pt: float, max_pixels: int, dpi: int = OCR_DPI) -> int:
+    """Render resolution for OCR: OCR_DPI unless the page is so large the bitmap would exceed max_pixels."""
+    area_in = max(width_pt, 1.0) * max(height_pt, 1.0) / (72.0 * 72.0)
+    limit = int((max_pixels / area_in) ** 0.5)
+    return max(36, min(dpi, limit))
+
+
 def _ocr_page(fitz_page, settings: Settings) -> str:
     import pytesseract
     from PIL import Image
-    pix = fitz_page.get_pixmap(dpi=200)
+    rect = fitz_page.rect
+    pix = fitz_page.get_pixmap(dpi=ocr_dpi(rect.width, rect.height, settings.ocr_max_pixels))
     img = Image.open(io.BytesIO(pix.tobytes("png")))
     return pytesseract.image_to_string(img)
 
@@ -61,18 +72,24 @@ def _visible_chars(text: str) -> int:
     return sum(1 for ch in (text or "") if not ch.isspace())
 
 
-def _ocr_image_bytes(data: bytes) -> str:
-    """OCR one embedded image; images smaller than MIN_IMAGE_PX are ignored."""
+def _ocr_image_bytes(data: bytes, max_pixels: int = 25_000_000) -> str:
+    """OCR one embedded image; images smaller than MIN_IMAGE_PX are ignored and very large ones are
+    downscaled to at most max_pixels before OCR."""
     import pytesseract
     from PIL import Image
     with Image.open(io.BytesIO(data)) as img:
-        img.load()
         if img.width < MIN_IMAGE_PX or img.height < MIN_IMAGE_PX:
             return ""
+        if img.width * img.height > max_pixels:
+            scale = (max_pixels / (img.width * img.height)) ** 0.5
+            img.draft(img.mode, (int(img.width * scale), int(img.height * scale)))   # cheap JPEG downscale
+            if img.width * img.height > max_pixels:
+                img.thumbnail((int(img.width * scale), int(img.height * scale)))
+        img.load()
         return pytesseract.image_to_string(img)
 
 
-def _ocr_pdf_embedded_images(doc, page, path: Path, page_number: int) -> str:
+def _ocr_pdf_embedded_images(doc, page, path: Path, page_number: int, max_pixels: int = 25_000_000) -> str:
     """Fallback for scanned pages whose rendered-page OCR is empty (e.g. a small tiled overlay
     image confuses Tesseract). OCRs each large embedded image once, top-to-bottom."""
     area = page.rect.width * page.rect.height
@@ -94,7 +111,7 @@ def _ocr_pdf_embedded_images(doc, page, path: Path, page_number: int) -> str:
     texts = []
     for _, _, xref in sorted(candidates):
         try:
-            text = _ocr_image_bytes(doc.extract_image(xref)["image"])
+            text = _ocr_image_bytes(doc.extract_image(xref)["image"], max_pixels)
         except Exception as exc:  # unreadable/corrupt image: skip it, never fail the document
             log.warning("Embedded-image OCR failed on %s p%d (xref %d): %s", path.name, page_number, xref, exc)
             continue
@@ -112,21 +129,32 @@ def load_pdf(path: Path, settings: Settings) -> Iterator[Page]:
     if doc.needs_pass:
         doc.close()
         raise ExtractionError("PDF is password-protected")
+    if doc.page_count > settings.max_pdf_pages:
+        count = doc.page_count
+        doc.close()
+        raise ExtractionError(f"PDF has {count} pages (limit {settings.max_pdf_pages}, MAX_PDF_PAGES)")
     ocr_ready = settings.ocr_enabled and configure_tesseract(settings)
-    ocr_warned = False
+    ocr_warned = cap_warned = False
+    ocr_done = 0
     try:
         for i, page in enumerate(doc, start=1):
             text = page.get_text("text") or ""
             used_ocr = False
-            if len(text.strip()) < MIN_CHARS_BEFORE_OCR:
+            if len(text.strip()) < MIN_CHARS_BEFORE_OCR and ocr_ready and ocr_done >= settings.max_ocr_pages:
+                if not cap_warned:
+                    log.warning("OCR page limit (%d, MAX_OCR_PAGES) reached in %s; later scanned pages "
+                                "stay empty.", settings.max_ocr_pages, path.name)
+                    cap_warned = True
+            elif len(text.strip()) < MIN_CHARS_BEFORE_OCR:
                 if ocr_ready:
+                    ocr_done += 1
                     try:
                         text = _ocr_page(page, settings)
                         used_ocr = True
                     except Exception as exc:
                         log.warning("OCR failed on %s p%d: %s", path.name, i, exc)
                     if _visible_chars(text) < MIN_CHARS_BEFORE_OCR:
-                        fallback = _ocr_pdf_embedded_images(doc, page, path, i)
+                        fallback = _ocr_pdf_embedded_images(doc, page, path, i, settings.ocr_max_pixels)
                         if _visible_chars(fallback) > _visible_chars(text):
                             text, used_ocr = fallback, True
                 elif settings.ocr_enabled and not ocr_warned:
@@ -167,7 +195,7 @@ def load_docx(path: Path, settings: Settings) -> Iterator[Page]:
         ocr_texts = []
         for name, blob in _docx_body_images(d)[:MAX_DOCX_OCR_IMAGES]:
             try:
-                t = _ocr_image_bytes(blob)
+                t = _ocr_image_bytes(blob, settings.ocr_max_pixels)
             except Exception as exc:  # unreadable/corrupt image: skip it
                 log.warning("Embedded-image OCR failed on %s (%s): %s", path.name, name, exc)
                 continue

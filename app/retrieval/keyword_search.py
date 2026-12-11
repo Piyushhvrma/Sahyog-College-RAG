@@ -58,6 +58,11 @@ FILLER_TERMS = frozenset({
     "aye", "puche", "pucha", "poocha", "sawal", "sawaal", "dikhao", "kuch", "koi", "liye",
     # Phrasing about what a document says
     "say", "says", "contain", "contains", "regarding",
+    # Words that describe the request rather than the content ("Compare all available Computer
+    # Programming mid-semester papers and identify repeated topics" matched nothing on all terms).
+    "compare", "comparison", "available", "identify", "related", "relating", "appeared", "appear",
+    "appears", "multiple", "across", "recurring", "repeat", "repeats", "practice", "generate", "me",
+    "give", "find", "every", "each", "both", "similar",
 })
 # Subject abbreviations students type but papers spell out ("DBMS" occurs in no chunk; papers say
 # "Database Management System"). The Atlas index has no stemming, so each expansion uses the form
@@ -96,6 +101,74 @@ def keyword_query(query: str) -> str:
     return " ".join(kept) if kept else query
 
 
+# The Atlas index uses lucene.standard (no stemming), so "linked lists" never matched "linked list".
+# Each query term is searched together with its singular/plural form instead. Variants are only ever
+# OR-ed with the original word, so they can add matches but never remove one.
+IRREGULAR_PLURALS = {
+    "matrix": "matrices", "index": "indices", "vertex": "vertices", "analysis": "analyses",
+    "axis": "axes", "criterion": "criteria", "phenomenon": "phenomena", "basis": "bases",
+    "hypothesis": "hypotheses", "thesis": "theses",
+}
+_IRREGULAR_SINGULARS = {v: k for k, v in IRREGULAR_PLURALS.items()}
+# Words whose final "s" is not a plural ("physics", "thermodynamics", "process", "gas").
+_NOT_PLURAL = re.compile(r"(?:ics|ss|us|is|ous|ys|ws|data|series|species|news|means|gas|bias|alias|atlas)$")
+MAX_QUERY_TERMS = 32
+# Function words never get a variant ("from" -> "froms" only adds a clause that cannot match).
+_NO_VARIANT = frozenset("""from with into onto than then this that these those their there where when while
+what which without within about above below between under over other only also such same given using used
+following none some many much more most very""".split())
+
+
+def term_variants(term: str) -> list[str]:
+    """[term] plus its regular/irregular singular or plural (lower case), original first."""
+    t = term.casefold()
+    variants = [t]
+    if not t.isalpha() or len(t) < 4 or t in _NO_VARIANT or t.endswith("ly"):
+        return variants
+    if t in IRREGULAR_PLURALS:
+        variants.append(IRREGULAR_PLURALS[t])
+    elif t in _IRREGULAR_SINGULARS:
+        variants.append(_IRREGULAR_SINGULARS[t])
+    elif t.endswith("ies") and len(t) > 4:
+        variants.append(t[:-3] + "y")
+    elif re.search(r"(?:ch|sh|x|z|ss)es$", t):
+        variants.append(t[:-2])
+    elif t.endswith("ss"):
+        variants.append(t + "es")
+    elif _NOT_PLURAL.search(t) or t.endswith(("ed", "ing")):
+        pass
+    elif t.endswith("s"):
+        variants.append(t[:-1])
+    elif t.endswith("y") and t[-2] not in "aeiou":
+        variants.append(t[:-1] + "ies")
+    elif re.search(r"(?:ch|sh|x|z)$", t):
+        variants.append(t + "es")
+    else:
+        variants.append(t + "s")
+    return list(dict.fromkeys(variants))
+
+
+def term_groups(query: str) -> list[list[str]]:
+    """One group per distinct query term (at most MAX_QUERY_TERMS): the term and its variants."""
+    terms = list(dict.fromkeys(t.casefold() for t in re.findall(r"[\w]+", query, flags=re.UNICODE)))
+    return [term_variants(t) for t in terms[:MAX_QUERY_TERMS]]
+
+
+def _term_clause(group: list[str]) -> dict:
+    return {"text": {"query": group[0] if len(group) == 1 else group, "path": SEARCH_FIELDS}}
+
+
+def phrase_span(query: str) -> str:
+    """The query from its first to its last content word, keeping the small words in between, for the
+    exact-phrase boost: "Differentiate between friend function and friend class" keeps "and", which
+    keyword_query() removes, so a paper printing that exact question ranks first. Only ever a boost."""
+    terms = re.findall(r"[\w]+", _PERIOD_PHRASE.sub(" ", query), flags=re.UNICODE)
+    content = [i for i, t in enumerate(terms) if t.casefold() not in FILLER_TERMS]
+    if not content:
+        return " ".join(terms)
+    return " ".join(terms[content[0]:content[-1] + 1])
+
+
 def _normalized_phrase(value: str) -> str:
     return " ".join(re.findall(r"[\w]+", value.casefold(), flags=re.UNICODE))
 
@@ -109,44 +182,40 @@ def _text_search_phrase(query: str) -> str:
 
 
 def _atlas_search(db: Database, query: str, limit: int, filters: dict[str, Any],
-                  index_name: str = TEXT_INDEX_NAME) -> list[dict]:
+                  index_name: str = TEXT_INDEX_NAME, phrase: str | None = None) -> list[dict]:
+    phrase = phrase or query
     pipeline: list[dict] = [
         {"$search": {
             "index": index_name,
             "compound": {
-                "must": [{
-                    "text": {
-                        "query": query,
-                        "path": SEARCH_FIELDS,
-                        "matchCriteria": "all",
-                        "score": {"boost": {"value": 1}},
-                    }
-                }],
+                # Every term is required (the precision of the former matchCriteria "all"), but a term
+                # matches in its singular or plural form.
+                "must": [_term_clause(group) for group in term_groups(query)],
                 "should": [
                     {
                         "phrase": {
-                            "query": query,
+                            "query": phrase,
                             "path": "file_name",
                             "score": {"boost": {"value": 20}},
                         }
                     },
                     {
                         "phrase": {
-                            "query": query,
+                            "query": phrase,
                             "path": "document_name",
                             "score": {"boost": {"value": 16}},
                         }
                     },
                     {
                         "phrase": {
-                            "query": query,
+                            "query": phrase,
                             "path": "text",
                             "score": {"boost": {"value": 5}},
                         }
                     },
                     {
                         "phrase": {
-                            "query": query,
+                            "query": phrase,
                             "path": "heading",
                             "score": {"boost": {"value": 4}},
                         }
@@ -182,19 +251,15 @@ def _atlas_search_relaxed(db: Database, query: str, limit: int, filters: dict[st
     Here each term is its own clause and a chunk must match two thirds of them; chunks that
     match more terms score higher. Short queries (1-2 terms) never relax, which keeps the
     "Data Structures" vs chemistry "structures" precision of the strict pass."""
-    terms = list(dict.fromkeys(
-        term.casefold() for term in re.findall(r"[\w]+", query, flags=re.UNICODE)
-    ))
-    if len(terms) < RELAXED_MIN_TERMS:
+    groups = term_groups(query)
+    if len(groups) < RELAXED_MIN_TERMS:
         return []
     pipeline: list[dict] = [
         {"$search": {
             "index": index_name,
             "compound": {
-                "should": [
-                    {"text": {"query": term, "path": SEARCH_FIELDS}} for term in terms
-                ],
-                "minimumShouldMatch": relaxed_minimum_match(len(terms)),
+                "should": [_term_clause(group) for group in groups],
+                "minimumShouldMatch": relaxed_minimum_match(len(groups)),
                 "filter": [{"equals": {"path": "approved", "value": True}}],
             },
         }},
@@ -230,10 +295,11 @@ def keyword_search(db: Database, query: str, limit: int = 20,
     """Returns (results, engine_used)."""
     filters = dict(filters or {})
     filters["approved"] = True
+    phrase = phrase_span(query)
     query = keyword_query(query)
     atlas_failed = False
     try:
-        atlas_results = _atlas_search(db, query, limit, filters, index_name=index_name)
+        atlas_results = _atlas_search(db, query, limit, filters, index_name=index_name, phrase=phrase)
     except OperationFailure as exc:
         atlas_failed = True
         log.warning(
