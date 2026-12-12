@@ -70,6 +70,18 @@ class Settings(BaseSettings):
     # vector score >= SEMANTIC_MIN_MARGIN. Answerable paraphrases measured >= 0.022; flat out-of-corpus profiles <= 0.012.
     semantic_min_margin: float = Field(default=0.015, ge=0.0, le=0.2)
     query_embedding_cache_size: int = Field(default=256, ge=0, le=5000)
+    # Interactive query embeddings (the hybrid search's vector leg). A failure only costs the vector leg: the search
+    # answers from keyword retrieval instead. So a search never waits long for Gemini: each attempt has its own HTTP
+    # timeout, a retry whose delay (the Retry-After, else a 0.5 s backoff) exceeds QUERY_EMBED_MAX_RETRY_WAIT_S is not
+    # made (below 0.5 no retries at all), and the whole embedding (attempts, waits, SDK start-up on the first search)
+    # is cut off at QUERY_EMBED_BUDGET_S. After a failure, searches in this process skip Gemini for
+    # QUERY_EMBED_COOLDOWN_S, or the server's Retry-After if longer (Retry-After is capped at 30 s), so they fall back
+    # at once instead of each paying for another failing call. Ingestion keeps its own policy (EMBED_* settings).
+    query_embed_timeout_s: float = Field(default=4.0, ge=0.5, le=30.0)
+    query_embed_budget_s: float = Field(default=6.0, ge=0.5, le=30.0)
+    query_embed_max_attempts: int = Field(default=2, ge=1, le=3)
+    query_embed_max_retry_wait_s: float = Field(default=1.0, ge=0.0, le=5.0)
+    query_embed_cooldown_s: float = Field(default=30.0, ge=0.0, le=600.0)
     rag_text_search_index_name: str = "rag_text_index"
     vector_search_enabled: bool = True
     link_visible: bool = False

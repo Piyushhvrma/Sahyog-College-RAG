@@ -11,7 +11,7 @@ from pymongo.errors import OperationFailure
 
 from app.analytics.display import extraction_quality
 from app.config.settings import Settings, get_settings
-from app.embeddings.gemini_embedder import EmbeddingError, GeminiEmbedder
+from app.embeddings.gemini_embedder import EmbeddingError, EmbeddingUnavailableError, GeminiEmbedder
 from app.ingestion.metadata import (extract_academic_year, extract_branch, extract_doc_type,
                                     extract_semester)
 from app.rag.intent import detect_intent, per_doc_limit
@@ -326,8 +326,9 @@ def hybrid_search(db: Database, embedder: GeminiEmbedder, query: str, top_k: int
             fusion = f"rrf(k={RRF_K})"
         except (EmbeddingError, OperationFailure, Exception) as exc:  # noqa: BLE001 - optional leg
             # (includes raw httpx transport errors, which the embedder does not wrap)
-            log.warning("Vector search unavailable (%s); using keyword results only.",
-                        type(exc).__name__)
+            # A pause after a recent failure was already logged once by the embedder.
+            log.log(logging.INFO if isinstance(exc, EmbeddingUnavailableError) else logging.WARNING,
+                    "Vector search unavailable (%s); using keyword results only.", type(exc).__name__)
             vec_results = []
             fusion = f"keyword_only (vector unavailable: {type(exc).__name__})"
     if vec_results:

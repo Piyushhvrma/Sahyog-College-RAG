@@ -99,7 +99,9 @@ def test_retry_after_header_is_respected(monkeypatch):
             )
 
     models = RetryAfterModels()
-    assert len(emb(models).embed_query("x")) == 768
+    # Ingestion honours Retry-After (up to 30 s); interactive queries do not wait this long
+    # (tests/test_query_embedding_policy.py).
+    assert len(emb(models).embed_documents(["x"])[0]) == 768
     assert 7.0 in sleeps
     assert len(models.calls) == 2
 
